@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Распределение материалов между монтажными заявками">
+  <title>Резерв материалов</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">К основному содержимому</a>
+  <aside class="rail" aria-label="Навигация по рабочему месту">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>Резерв<br> материалов</span>
+    </div>
+    <nav class="navigation" aria-label="Разделы">
+      <a href="#data-source"><span class="nav-icon source-icon" aria-hidden="true"></span>Загрузка</a>
+      <a id="queue-link" href="#queue" hidden><span class="nav-icon queue-icon" aria-hidden="true"></span>Заявки</a>
+      <a id="stock-link" href="#stock-panel" hidden><span class="nav-icon stock-icon" aria-hidden="true"></span>Остатки</a>
+    </nav>
+  </aside>
+
+  <main id="main" class="main">
+    <header class="page-head">
+      <div>
+        <h1>Монтажные заявки</h1>
+        <p>Проверьте, хватит ли материалов для выезда бригад.</p>
+      </div>
+      <div class="page-actions">
+        <button id="open-palette" class="button secondary" type="button" aria-haspopup="dialog" aria-controls="palette-dialog">Палитра</button>
+        <a id="export" class="button secondary" href="/api/export" download hidden>Скачать JSON</a>
+      </div>
+    </header>
+
+    <section id="data-source" class="card intake" aria-labelledby="data-title" aria-describedby="drop-hint" tabindex="-1">
+      <div class="intake-main">
+        <span class="intake-icon source-icon" aria-hidden="true"></span>
+        <div class="intake-content">
+          <h2 id="data-title">Загрузите файл с заявками</h2>
+          <p id="data-description">Выберите JSON с заявками и остатками. Резервы рассчитаются автоматически.</p>
+        </div>
+        <div class="intake-actions">
+          <p id="drop-hint" class="drop-hint">Перетащите JSON сюда</p>
+          <button id="upload" class="button primary" type="button">Выбрать JSON</button>
+          <input id="file" type="file" accept=".json,application/json" hidden>
+          <details id="demo-menu" class="examples">
+            <summary class="button secondary">Примеры<span class="chevron" aria-hidden="true"></span></summary>
+            <div class="examples-options">
+              <button id="demo" type="button">Один склад</button>
+              <button id="warehouse-demo" type="button">Три склада</button>
+            </div>
+          </details>
+        </div>
+      </div>
+      <div id="import-error" class="notice error" hidden>
+        <p id="import-error-message" role="alert"></p>
+        <details id="import-error-details" class="import-error-details">
+          <summary class="button secondary">Подробнее<span class="chevron" aria-hidden="true"></span></summary>
+          <p id="import-error-position"></p>
+          <p id="import-error-field" hidden>Поле <code id="import-error-path"></code></p>
+        </details>
+      </div>
+      <p id="storage-warning" class="notice error" role="status" hidden></p>
+    </section>
+
+    <p id="feedback" class="notice feedback" role="status" hidden></p>
+
+    <div id="workspace" hidden>
+      <div id="status-filters" class="summary" role="group" aria-label="Заявки по статусам">
+        <button class="metric all" type="button" data-status="" aria-pressed="true"><span>Все заявки</span><strong id="count-all">0</strong></button>
+        <button class="metric reserved" type="button" data-status="reserved" aria-pressed="false"><span>В резерве</span><strong id="count-reserved">0</strong></button>
+        <button class="metric waiting" type="button" data-status="waiting" aria-pressed="false"><span>Ожидают</span><strong id="count-waiting">0</strong></button>
+        <button class="metric cancelled" type="button" data-status="cancelled" aria-pressed="false"><span>Отменены</span><strong id="count-cancelled">0</strong></button>
+      </div>
+
+      <div class="dashboard">
+        <section id="queue" class="card queue" aria-labelledby="queue-title" tabindex="-1">
+          <header class="card-head">
+            <h2 id="queue-title">Очередь заявок</h2>
+            <p id="filter-count" class="filter-count" role="status"></p>
+          </header>
+          <div class="queue-filters" role="group" aria-label="Фильтры заявок">
+            <label>
+              <span>Номер заявки</span>
+              <input id="request-search" type="search" placeholder="Например, R102" autocomplete="off">
+            </label>
+            <label>
+              <span>Материал</span>
+              <select id="filter-material">
+                <option value="">Все материалы</option>
+              </select>
+            </label>
+            <label id="filter-warehouse-label" hidden>
+              <span>Склад назначения</span>
+              <select id="filter-warehouse">
+                <option value="">Все склады</option>
+              </select>
+            </label>
+            <button id="reset-filters" class="button secondary" type="button" disabled>Сбросить</button>
+          </div>
+          <div class="table-wrap scroll-table">
+            <table class="queue-table">
+              <thead>
+                <tr><th scope="col">Заявка</th><th scope="col" class="wide-column">Приоритет</th><th scope="col">Статус</th><th scope="col" class="wide-column">Не хватает</th></tr>
+              </thead>
+              <tbody id="requests"></tbody>
+            </table>
+          </div>
+          <div id="queue-empty" class="queue-empty" hidden>
+            <p id="queue-empty-text"></p>
+            <button id="empty-reset" class="button secondary" type="button">Сбросить фильтры</button>
+          </div>
+        </section>
+
+        <aside class="panels" aria-label="Карточка заявки и остатки">
+          <section class="card request-detail" aria-labelledby="detail-title">
+            <header class="card-head">
+              <div>
+                <h2 id="detail-title" tabindex="-1">Карточка заявки</h2>
+                <p id="detail-context" hidden></p>
+              </div>
+              <span id="detail-status"></span>
+            </header>
+            <p id="detail-empty" class="card-empty" hidden>Выберите заявку в очереди.</p>
+            <div id="detail" hidden>
+              <p id="detail-note" class="detail-note" hidden></p>
+              <div class="table-wrap">
+                <table class="detail-table">
+                  <thead><tr><th scope="col">Материал</th><th scope="col">Нужно</th><th scope="col" id="detail-available">Свободно</th><th scope="col" id="detail-short-header">Не хватает</th></tr></thead>
+                  <tbody id="detail-items"></tbody>
+                </table>
+              </div>
+              <section id="transfer-plan" aria-labelledby="transfer-title" hidden>
+                <h3 id="transfer-title">План перемещений</h3>
+                <div class="table-wrap">
+                  <table class="transfer-table">
+                    <thead><tr><th scope="col">Откуда</th><th scope="col">Куда</th><th scope="col">Материал</th><th scope="col">Кол-во</th></tr></thead>
+                    <tbody id="transfer-items"></tbody>
+                  </table>
+                </div>
+              </section>
+              <div id="cancel-panel" class="card-foot" hidden>
+                <button id="cancel" class="button danger" type="button">Отменить резерв</button>
+              </div>
+            </div>
+          </section>
+
+          <section id="stock-panel" class="card" aria-labelledby="stock-title" tabindex="-1">
+            <header class="card-head">
+              <div>
+                <h2 id="stock-title">Остатки материалов</h2>
+                <p id="stock-description">Свободно для новых резервов</p>
+              </div>
+            </header>
+            <label id="stock-location-label" class="stock-location" hidden>
+              <span>Склад</span>
+              <select id="stock-location"><option value="">Все склады</option></select>
+            </label>
+            <div class="table-wrap stock-scroll">
+              <table class="stock-table">
+                <thead><tr><th scope="col">Материал</th><th scope="col">Свободно</th><th scope="col">Всего</th></tr></thead>
+                <tbody id="stock"></tbody>
+              </table>
+            </div>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="palette-dialog" aria-labelledby="palette-title" aria-describedby="palette-description">
+    <h2 id="palette-title">Цветовая палитра</h2>
+    <p id="palette-description">Цвета всего сайта меняются сразу при выборе.</p>
+    <fieldset id="palette-options" class="palette-options" aria-label="Варианты палитры">
+      <label class="palette-choice">
+        <input type="radio" name="palette" value="pine" checked>
+        <span>Хвойная</span>
+        <span class="palette-swatches" data-palette="pine" aria-hidden="true"></span>
+      </label>
+      <label class="palette-choice">
+        <input type="radio" name="palette" value="blue">
+        <span>Синяя</span>
+        <span class="palette-swatches" data-palette="blue" aria-hidden="true"></span>
+      </label>
+      <label class="palette-choice">
+        <input type="radio" name="palette" value="amber">
+        <span>Графит и янтарь</span>
+        <span class="palette-swatches" data-palette="amber" aria-hidden="true"></span>
+      </label>
+      <label class="palette-choice">
+        <input type="radio" name="palette" value="blueberry">
+        <span>Черничная</span>
+        <span class="palette-swatches" data-palette="blueberry" aria-hidden="true"></span>
+      </label>
+      <label class="palette-choice">
+        <input type="radio" name="palette" value="terracotta">
+        <span>Терракотовая</span>
+        <span class="palette-swatches" data-palette="terracotta" aria-hidden="true"></span>
+      </label>
+    </fieldset>
+    <form method="dialog" class="dialog-actions">
+      <button class="button primary">Готово</button>
+    </form>
+  </dialog>
+
+  <dialog id="confirmation" aria-labelledby="confirm-title" aria-describedby="confirm-description">
+    <form method="dialog">
+      <h2 id="confirm-title">Отменить резерв?</h2>
+      <p id="confirm-description"></p>
+      <p id="confirm-transfers" hidden>Запланированные перемещения по этой заявке будут сняты.</p>
+      <div class="dialog-actions">
+        <button class="button secondary" value="back" autofocus>Сохранить резерв</button>
+        <button class="button danger filled" value="cancel">Отменить резерв</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
