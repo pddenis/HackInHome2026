@@ -11,6 +11,7 @@ class Element {
     this.value = "";
     this.dataset = {};
     this.classList = { toggle() {} };
+    this.style = { removeProperty() {}, setProperty() {} };
     this.listeners = {};
     this.children = [];
     this.attrs = {};

@@ -2,15 +2,17 @@
 
 const byId = (id) => document.getElementById(id);
 const ui = Object.fromEntries([
-  "demo", "warehouse-demo", "demo-menu", "upload", "file", "feedback", "import-error",
-  "export", "data-source", "data-title", "data-description", "workspace", "queue-link",
-  "stock-link", "requests", "stock", "stock-description", "detail-title", "detail-context",
-  "detail-status", "detail-empty", "detail", "detail-note", "detail-available",
+  "demo", "warehouse-demo", "demo-menu", "upload", "replace-upload", "file", "feedback", "import-error",
+  "intro", "navigation", "file-actions", "export", "data-source", "data-title", "data-description", "workspace",
+  "main", "file-drop-overlay", "queue-filters",
+  "queue-scroll", "requests", "stock", "stock-description", "detail-panel", "detail-title", "detail-context",
+  "detail-status", "detail-note", "detail-available",
   "detail-short-header", "detail-items", "cancel-panel", "cancel", "confirmation",
   "confirm-description", "confirm-transfers", "status-filters", "request-search",
   "filter-material", "filter-warehouse-label", "filter-warehouse", "filter-count",
   "reset-filters", "queue-empty", "queue-empty-text", "empty-reset", "stock-location-label",
-  "stock-location", "transfer-plan", "transfer-items", "open-palette", "palette-dialog",
+  "stock-location", "stock-search", "stock-scroll", "stock-empty",
+  "transfer-plan", "transfer-items", "open-palette", "palette-dialog",
   "palette-options",
   "import-error-message", "import-error-details", "import-error-position", "import-error-field", "import-error-path",
   "storage-warning",
@@ -120,7 +122,7 @@ async function run(action, errorTarget = ui.feedback) {
   if (busy) return;
   const previousFocus = document.activeElement;
   busy = true;
-  const controls = [ui.demo, ui["warehouse-demo"], ui.upload, ui.cancel];
+  const controls = [ui.demo, ui["warehouse-demo"], ui.upload, ui["replace-upload"], ui.cancel];
   for (const control of controls) control.disabled = true;
   ui["demo-menu"].dataset.busy = "true";
   if (errorTarget === ui["import-error"]) showImportError();
@@ -133,8 +135,9 @@ async function run(action, errorTarget = ui.feedback) {
     busy = false;
     for (const control of controls) control.disabled = false;
     ui["demo-menu"].dataset.busy = "false";
-    if (document.activeElement === document.body && previousFocus?.isConnected && !previousFocus.closest("[hidden]")) {
-      previousFocus.focus();
+    if (document.activeElement === document.body && previousFocus?.isConnected) {
+      if (previousFocus === ui.upload && ui.upload.hidden) ui["data-source"].focus({ preventScroll: true });
+      else if (!previousFocus.closest("[hidden]")) previousFocus.focus();
     }
   }
 }
@@ -151,17 +154,25 @@ function showDataset(loaded, name) {
   const locations = Object.keys(loaded?.warehouses ?? {}).sort();
   ui["data-source"].classList.toggle("loaded", hasData);
   ui["data-title"].textContent = hasData ? name : "Загрузите файл с заявками";
-  ui.upload.textContent = hasData ? "Загрузить другой JSON" : "Выбрать JSON";
   ui["data-description"].textContent = hasData
     ? formatWarehouseCount(locations.length || 1)
     : "Выберите JSON с заявками и остатками. Резервы рассчитаются автоматически.";
   setOptions(ui["filter-material"], "Все материалы", Object.keys(loaded?.stock ?? {}).sort());
   setOptions(ui["filter-warehouse"], "Все склады", locations);
   setOptions(ui["stock-location"], "Все склады", locations);
+  ui["stock-search"].value = "";
   ui["filter-warehouse-label"].hidden = locations.length === 0;
   ui["stock-location-label"].hidden = locations.length === 0;
   clearFilters();
+  const queueScroll = ui["queue-scroll"];
+  queueScroll.style.removeProperty("--imported-queue-height");
   render();
+  if (loaded && !queueScroll.hidden) {
+    const height = matchMedia("(width > 1080px)").matches
+      ? queueScroll.getBoundingClientRect().height + "px"
+      : "var(--queue-list-height)";
+    queueScroll.style.setProperty("--imported-queue-height", height);
+  }
   showImportError();
   notify(ui.feedback, "");
 }
@@ -179,10 +190,12 @@ function clearFilters() {
 }
 
 function render() {
+  ui.intro.hidden = Boolean(state);
+  ui.navigation.hidden = !state;
+  ui["file-actions"].hidden = !state;
+  ui.upload.hidden = Boolean(state);
   ui.workspace.hidden = !state;
   ui.export.hidden = !state;
-  ui["queue-link"].hidden = !state;
-  ui["stock-link"].hidden = !state;
   if (!state) return;
   const counts = { reserved: 0, waiting: 0, cancelled: 0 };
   for (const request of state.requests) counts[request.status] += 1;
@@ -215,6 +228,7 @@ function renderQueue() {
   ui["filter-count"].textContent = "Показано " + number.format(requests.length)
     + " из " + number.format(state.requests.length);
   ui["reset-filters"].disabled = !filtered;
+  ui["queue-scroll"].hidden = requests.length === 0;
   ui["queue-empty"].hidden = requests.length > 0;
   ui["queue-empty-text"].textContent = filtered ? "Заявки по этим фильтрам не найдены." : "В наборе нет заявок.";
   ui["empty-reset"].hidden = !filtered;
@@ -239,15 +253,20 @@ function renderRequests(requests) {
     metadata.append(el("span", (request.warehouse ? " · " : "") + "Приоритет " + request.priority, "compact-priority"));
     idCell.append(metadata);
 
-    const shortages = quantities(request.deficit).map(([code, count]) => code + " × " + count);
+    const shortages = quantities(request.deficit);
+    const shortagePreview = shortages.slice(0, 2).map(([code, count]) => code + " × " + count);
+    const remaining = shortages.length - shortagePreview.length;
+    if (remaining > 0) shortagePreview.push("ещё " + number.format(remaining));
+    const shortageText = shortagePreview.join(", ");
     const status = el("td");
     status.append(statusPill(request.status));
-    if (shortages.length) status.append(el("small", shortages.join(", "), "compact-deficit deficit"));
+    if (shortageText) status.append(el("small", shortageText, "compact-deficit deficit"));
     row.append(idCell, el("td", request.priority, "wide-column"), status,
-      el("td", shortages.join(", ") || "—", "wide-column " + (shortages.length ? "deficit" : "quiet")));
+      el("td", shortageText || "—", "wide-column " + (shortageText ? "deficit" : "quiet")));
     return row;
   });
   ui.requests.replaceChildren(...rows);
+  ui["queue-scroll"].scrollTop = 0;
 }
 
 function select(id) {
@@ -259,7 +278,7 @@ function select(id) {
     button.setAttribute("aria-pressed", String(selected));
   }
   renderDetail();
-  if (matchMedia("(max-width: 850px)").matches) {
+  if (matchMedia("(max-width: 1080px)").matches) {
     const title = ui["detail-title"];
     title.scrollIntoView({ block: "start" });
     title.focus({ preventScroll: true });
@@ -268,33 +287,32 @@ function select(id) {
 
 function renderStock() {
   const location = ui["stock-location"].value;
+  const search = ui["stock-search"].value.trim().toLowerCase();
   const stock = location ? state.warehouses[location] : state;
   ui["stock-description"].textContent = !location && state.warehouses
     ? "Свободно для новых резервов на всех складах"
     : "Свободно для новых резервов";
-  const rows = quantities(stock.free_stock).map(([code, free]) => {
+  const materials = quantities(stock.free_stock).filter(([code]) => code.toLowerCase().includes(search));
+  const rows = materials.map(([code, free]) => {
     const row = el("tr");
     row.append(el("td", code), el("td", free, "number"), el("td", number.format(stock.stock[code]), "quiet"));
     return row;
   });
-  if (!rows.length) {
-    const row = el("tr");
-    const cell = el("td", "На складе нет материалов.", "quiet");
-    cell.colSpan = 3;
-    row.append(cell);
-    rows.push(row);
-  }
   ui.stock.replaceChildren(...rows);
+  ui["stock-scroll"].hidden = rows.length === 0;
+  ui["stock-scroll"].scrollTop = 0;
+  const emptyMessage = search
+    ? "Материалы по этому запросу не найдены."
+    : "На складе нет материалов.";
+  notify(ui["stock-empty"], rows.length ? "" : emptyMessage);
 }
 
 function renderDetail() {
   const request = state.requests.find((item) => item.id === selectedId);
-  ui["detail-title"].textContent = request ? "Заявка " + request.id : "Карточка заявки";
-  ui["detail-status"].replaceChildren(...(request ? [statusPill(request.status)] : []));
-  ui["detail-context"].hidden = !request;
-  ui["detail-empty"].hidden = Boolean(request);
-  ui.detail.hidden = !request;
+  ui["detail-panel"].hidden = !request;
   if (!request) return;
+  ui["detail-title"].textContent = "Заявка " + request.id;
+  ui["detail-status"].replaceChildren(statusPill(request.status));
 
   const waiting = request.status === "waiting";
   const reserved = request.status === "reserved";
@@ -342,6 +360,7 @@ for (const button of statusButtons) {
 ui["request-search"].addEventListener("input", renderQueue);
 ui["filter-material"].addEventListener("change", renderQueue);
 ui["filter-warehouse"].addEventListener("change", renderQueue);
+ui["stock-search"].addEventListener("input", renderStock);
 ui["stock-location"].addEventListener("change", renderStock);
 for (const button of [ui["reset-filters"], ui["empty-reset"]]) {
   button.addEventListener("click", () => {
@@ -364,33 +383,75 @@ function importFile(file) {
   }, ui["import-error"]);
 }
 
-ui.upload.addEventListener("click", () => ui.file.click());
+for (const button of [ui.upload, ui["replace-upload"]]) {
+  button.addEventListener("click", () => ui.file.click());
+}
 ui.file.addEventListener("change", () => {
   const file = ui.file.files[0];
   ui.file.value = "";
   if (file) importFile(file);
 });
 
-const dropZone = ui["data-source"];
-document.addEventListener("dragover", (event) => {
-  const transfer = event.dataTransfer;
-  if (!transfer?.types.includes("Files")) return;
-  // Keep the browser from opening a file dropped outside the upload card.
+const intake = ui["data-source"];
+const dropOverlay = ui["file-drop-overlay"];
+const wideDropArea = matchMedia("(min-width: 1025px) and (hover: hover) and (pointer: fine)");
+const isFileDrag = (event) => event.dataTransfer?.types.includes("Files");
+
+function findDropTarget(event) {
+  if (busy) return null;
+  if (!wideDropArea.matches) return intake.contains(event.target) ? intake : null;
+  if (!ui.main.contains(event.target)) return null;
+
+  const boundary = ui.workspace.hidden ? intake : ui["queue-filters"];
+  const bottom = boundary.getBoundingClientRect().bottom;
+  if (event.clientY >= bottom) return null;
+
+  const height = bottom - ui.main.getBoundingClientRect().top + "px";
+  if (dropOverlay.style.height !== height) dropOverlay.style.height = height;
+  return dropOverlay;
+}
+
+function showDropTarget(target) {
+  const overlayVisible = target === dropOverlay;
+  if (dropOverlay.hidden === overlayVisible) dropOverlay.hidden = !overlayVisible;
+  intake.classList.toggle("dragging-file", target === intake);
+}
+
+function clearFileDrag() {
+  document.removeEventListener("pointermove", clearFileDrag);
+  showDropTarget(null);
+}
+
+function updateFileDrag(event) {
+  // Prevent the browser from opening files dropped outside the upload area.
   event.preventDefault();
-  const canDrop = !busy && dropZone.contains(event.target);
-  transfer.dropEffect = canDrop ? "copy" : "none";
-  dropZone.classList.toggle("dragging-file", canDrop);
+  // An external drag can end without a dragend event on the page.
+  document.addEventListener("pointermove", clearFileDrag, { once: true });
+  const target = findDropTarget(event);
+  event.dataTransfer.dropEffect = target ? "copy" : "none";
+  showDropTarget(target);
+}
+
+for (const type of ["dragenter", "dragover"]) {
+  document.addEventListener(type, (event) => {
+    if (isFileDrag(event)) updateFileDrag(event);
+  });
+}
+document.addEventListener("dragleave", (event) => {
+  if (!event.relatedTarget && isFileDrag(event)) clearFileDrag();
 });
-dropZone.addEventListener("dragleave", (event) => {
-  if (!dropZone.contains(event.relatedTarget)) dropZone.classList.remove("dragging-file");
+document.addEventListener("dragend", clearFileDrag);
+document.addEventListener("visibilitychange", clearFileDrag);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") clearFileDrag();
 });
 document.addEventListener("drop", (event) => {
-  const transfer = event.dataTransfer;
-  if (!transfer?.types.includes("Files")) return;
+  if (!isFileDrag(event)) return;
   event.preventDefault();
-  dropZone.classList.remove("dragging-file");
-  if (busy || !dropZone.contains(event.target)) return;
-  const { files } = transfer;
+  const target = findDropTarget(event);
+  clearFileDrag();
+  if (!target) return;
+  const { files } = event.dataTransfer;
   if (files.length > 1) {
     showImportError(new Error("Перетащите один JSON-файл за раз."));
   } else if (files.length === 1) {
