@@ -40,6 +40,7 @@ def build():
         "<style>\n" + read(WEB / "styles.css") + "</style>",
     )
     html = replace_once(html, '  <script src="/app.js" defer></script>\n', "")
+    html = replace_once(html, '  <script src="/editor.js" defer></script>\n', "")
 
     app = read(WEB / "app.js")
     start = app.index("async function api(")
@@ -60,6 +61,7 @@ def build():
             script(read(runtime)),
             script(adapter),
             script(app + read(OFFLINE / "download.js")),
+            script(read(WEB / "editor.js")),
             "</body>",
         ]))
         draft = Path(folder) / destination.name

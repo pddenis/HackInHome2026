@@ -3,6 +3,7 @@ package reserve
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -132,6 +133,7 @@ type Cancellation struct {
 var (
 	ErrUnknownRequest = errors.New("заявка не найдена")
 	ErrNotReserved    = errors.New("отменить можно только действующий резерв")
+	ErrSourceChanged  = errors.New("Набор уже изменился. Откройте редактор заново.")
 )
 
 // Session owns one working dataset. Callers must serialize mutations.
@@ -140,9 +142,19 @@ type Session struct {
 	warehouses Warehouses
 	locations  []string
 	requests   []RequestView
+	source     Source
+}
+
+type Source struct {
+	Document json.RawMessage `json:"document"`
+	Revision string          `json:"revision"`
 }
 
 func Load(raw []byte) (*Session, error) {
+	return RestoreSource(raw, nil)
+}
+
+func RestoreSource(raw []byte, excluded []string) (*Session, error) {
 	data, err := parse(raw)
 	if err != nil {
 		return nil, locateImportError(raw, err)
@@ -154,16 +166,57 @@ func Load(raw []byte) (*Session, error) {
 	if err := validateRequests(data, totals); err != nil {
 		return nil, locateImportError(raw, err)
 	}
+	document := bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
+	canonical := struct {
+		Stock      *Quantities `json:"stock,omitempty"`
+		Warehouses Warehouses  `json:"warehouses,omitempty"`
+		Requests   []Request   `json:"requests"`
+	}{Warehouses: data.Warehouses, Requests: data.Requests}
+	if data.Stock != nil {
+		canonical.Stock = &data.Stock
+	}
+	source, err := json.Marshal(canonical)
+	if err != nil {
+		return nil, err
+	}
 	slices.SortFunc(data.Requests, compareRequests)
 	session := &Session{
 		stock: totals, warehouses: warehouses, locations: sortedCodes(warehouses),
 		requests: make([]RequestView, 0, len(data.Requests)),
+		source:   Source{Document: source, Revision: fmt.Sprintf("%x", sha256.Sum256(document))},
+	}
+	cancelled := make(map[string]bool, len(excluded))
+	for _, id := range excluded {
+		cancelled[id] = true
 	}
 	for _, request := range data.Requests {
-		session.requests = append(session.requests, RequestView{Request: request, Status: Waiting})
+		status := Waiting
+		if cancelled[request.ID] {
+			status = Cancelled
+		}
+		session.requests = append(session.requests, RequestView{Request: request, Status: status})
 	}
 	session.allocate()
 	return session, nil
+}
+
+func (s *Session) Source() Source { return s.source }
+
+func (s *Session) CancelledIDs() []string {
+	ids := make([]string, 0)
+	for _, request := range s.requests {
+		if request.Status == Cancelled {
+			ids = append(ids, request.ID)
+		}
+	}
+	return ids
+}
+
+func (s *Session) Edit(raw []byte, revision string) (*Session, error) {
+	if revision != s.source.Revision {
+		return nil, ErrSourceChanged
+	}
+	return RestoreSource(raw, s.CancelledIDs())
 }
 
 func parse(raw []byte) (input, error) {

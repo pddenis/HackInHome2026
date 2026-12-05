@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"io/fs"
 	"log"
@@ -27,6 +28,19 @@ type application struct {
 	mu         sync.Mutex
 	session    *reserve.Session
 	sourceName string
+	sourceDisk *diskSource
+}
+
+type workingSnapshot struct {
+	reserve.Snapshot
+	SourceName     string `json:"source_name,omitempty"`
+	SourceWritable bool   `json:"source_writable,omitempty"`
+}
+
+func (app *application) workingSnapshot() workingSnapshot {
+	return workingSnapshot{
+		Snapshot: app.session.Snapshot(), SourceName: app.sourceName, SourceWritable: app.sourceDisk != nil,
+	}
 }
 
 func (app *application) routes() http.Handler {
@@ -37,6 +51,9 @@ func (app *application) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServer(http.FS(web)))
 	mux.HandleFunc("GET /api/state", app.state)
+	mux.HandleFunc("GET /api/source", app.source)
+	mux.HandleFunc("POST /api/save-source", app.saveSource)
+	mux.HandleFunc("POST /api/edit", app.edit)
 	mux.HandleFunc("POST /api/import", app.importFile)
 	mux.HandleFunc("POST /api/demo", app.loadDemo)
 	mux.HandleFunc("POST /api/demo-warehouses", app.loadDemo)
@@ -46,7 +63,14 @@ func (app *application) routes() http.Handler {
 }
 
 func main() {
+	inputFile := flag.String("file", "", "Путь к исходному JSON для открытия и сохранения")
+	flag.Parse()
 	app := &application{}
+	if *inputFile != "" {
+		if err := app.openDiskSource(*inputFile); err != nil {
+			log.Fatal(err)
+		}
+	}
 	server := &http.Server{
 		Addr:              "127.0.0.1:8080",
 		Handler:           app.routes(),
@@ -65,24 +89,61 @@ func (app *application) state(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, struct {
-		reserve.Snapshot
-		SourceName string `json:"source_name,omitempty"`
-	}{Snapshot: app.session.Snapshot(), SourceName: app.sourceName})
+	writeJSON(w, http.StatusOK, app.workingSnapshot())
 }
 
 func (app *application) importFile(w http.ResponseWriter, r *http.Request) {
+	if data, ok := readDataset(w, r); ok {
+		app.replace(w, data, sourceName(r, ""))
+	}
+}
+
+func readDataset(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxImportBytes))
 	if err != nil {
 		var overflow *http.MaxBytesError
 		if errors.As(err, &overflow) {
 			writeError(w, http.StatusRequestEntityTooLarge, "Размер файла превышает 8 МБ.")
-			return
+			return nil, false
 		}
 		writeError(w, http.StatusBadRequest, "Не удалось прочитать файл.")
+		return nil, false
+	}
+	return data, true
+}
+
+func (app *application) source(w http.ResponseWriter, _ *http.Request) {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if app.session == nil {
+		writeError(w, http.StatusConflict, "Сначала загрузите набор.")
 		return
 	}
-	app.replace(w, data, sourceName(r, ""))
+	writeJSON(w, http.StatusOK, app.session.Source())
+}
+
+func (app *application) edit(w http.ResponseWriter, r *http.Request) {
+	raw, ok := readDataset(w, r)
+	if !ok {
+		return
+	}
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if app.session == nil {
+		writeError(w, http.StatusConflict, "Сначала загрузите набор.")
+		return
+	}
+	next, err := app.session.Edit(raw, r.Header.Get("If-Match"))
+	if errors.Is(err, reserve.ErrSourceChanged) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err != nil {
+		writeValidationError(w, err)
+		return
+	}
+	app.session = next
+	writeJSON(w, http.StatusOK, app.workingSnapshot())
 }
 
 func (app *application) loadDemo(w http.ResponseWriter, r *http.Request) {
@@ -109,17 +170,22 @@ func sourceName(request *http.Request, fallback string) string {
 func (app *application) replace(w http.ResponseWriter, data []byte, name string) {
 	next, err := reserve.Load(data)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, struct {
-			Error    string                  `json:"error"`
-			Location *reserve.ImportLocation `json:"location,omitempty"`
-		}{Error: err.Error(), Location: reserve.ImportErrorLocation(err)})
+		writeValidationError(w, err)
 		return
 	}
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	app.session = next
 	app.sourceName = name
+	app.sourceDisk = nil
 	writeJSON(w, http.StatusOK, app.session.Snapshot())
+}
+
+func writeValidationError(w http.ResponseWriter, err error) {
+	writeJSON(w, http.StatusBadRequest, struct {
+		Error    string                  `json:"error"`
+		Location *reserve.ImportLocation `json:"location,omitempty"`
+	}{Error: err.Error(), Location: reserve.ImportErrorLocation(err)})
 }
 
 func (app *application) cancel(w http.ResponseWriter, r *http.Request) {
@@ -149,9 +215,9 @@ func (app *application) cancel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, err.Error())
 	default:
 		writeJSON(w, http.StatusOK, struct {
-			State  reserve.Snapshot     `json:"state"`
+			State  workingSnapshot      `json:"state"`
 			Change reserve.Cancellation `json:"change"`
-		}{app.session.Snapshot(), result})
+		}{app.workingSnapshot(), result})
 	}
 }
 

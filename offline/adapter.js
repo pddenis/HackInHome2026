@@ -58,11 +58,13 @@ async function restoreCheckpoint() {
 
   try {
     if (typeof saved.name !== "string" || !Array.isArray(saved.cancelled) ||
-      saved.cancelled.some((id) => typeof id !== "string")) {
+      saved.cancelled.some((id) => typeof id !== "string") ||
+      saved.excluded !== undefined && (!Array.isArray(saved.excluded) || saved.excluded.some((id) => typeof id !== "string"))) {
       throw new Error("Сохранённые данные повреждены.");
     }
     const state = callReserve("restore", saved);
     activeCheckpoint = saved;
+    sourceFileHandle = saved.sourceHandle ?? null;
     return { ...state, source_name: saved.name };
   } catch {
     notify(ui["storage-warning"], "Не удалось восстановить сохранённый набор. Загрузите файл ещё раз.");
@@ -74,10 +76,23 @@ async function rememberCheckpoint(checkpoint) {
   activeCheckpoint = checkpoint;
   try {
     // Wait for the transaction to commit before showing the new state.
-    await useSessionStore("readwrite", (store, key) => store.put(checkpoint, key));
+    try {
+      await useSessionStore("readwrite", (store, key) => store.put(checkpoint, key));
+    } catch (error) {
+      if (!checkpoint.sourceHandle || error?.name !== "DataCloneError") throw error;
+      const { sourceHandle, ...portable } = checkpoint;
+      await useSessionStore("readwrite", (store, key) => store.put(portable, key));
+      activeCheckpoint = portable;
+    }
     notify(ui["storage-warning"], "");
   } catch {
     notify(ui["storage-warning"], "Не удалось сохранить изменения в браузере. После обновления страницы может восстановиться прежний набор.");
+  }
+}
+
+async function rememberSourceHandle(handle) {
+  if (activeCheckpoint && activeCheckpoint.sourceHandle !== handle) {
+    await rememberCheckpoint({ ...activeCheckpoint, sourceHandle: handle });
   }
 }
 
@@ -104,13 +119,21 @@ async function api(path, options) {
     }
   } else if (path === "cancel") {
     input = JSON.parse(options.body).id;
+  } else if (path === "edit") {
+    input = { file: new TextEncoder().encode(options.body), revision: options.headers["If-Match"] };
   }
   const result = callReserve(path, input);
   if (path === "import" || path === "demo" || path === "demo-warehouses") {
     const name = decodeURIComponent(options?.headers?.["X-Source-Name"] ?? "") || "Текущий набор";
-    await rememberCheckpoint({ source: path, name, file: input, cancelled: [] });
+    await rememberCheckpoint({ source: path, name, file: input, cancelled: [], sourceHandle: options?.sourceHandle });
   } else if (path === "cancel" && activeCheckpoint) {
     await rememberCheckpoint({ ...activeCheckpoint, cancelled: [...activeCheckpoint.cancelled, result.change.id] });
+  } else if (path === "edit") {
+    await rememberCheckpoint({
+      source: "import", name: activeCheckpoint?.name || "Текущий набор",
+      file: input.file, excluded: result.excluded, cancelled: [], sourceHandle: sourceFileHandle,
+    });
+    return result.state;
   }
   return result;
 }

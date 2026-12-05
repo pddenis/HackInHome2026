@@ -153,16 +153,14 @@ a { color: var(--accent); }
 
 .main { width: min(100%, 1920px); margin-inline: auto; padding: 22px clamp(16px, 1.8vw, 34px) 36px; }
 .file-drop-overlay {
-  --drop-inset: clamp(14px, 1.2vw, 22px);
   position: fixed;
-  inset: var(--drop-inset);
+  inset: var(--drop-top, 0px) 0 0 var(--drop-left, 0px);
   z-index: 6;
   display: grid;
   place-items: center;
   visibility: hidden;
   pointer-events: none;
   border: 2px dashed var(--accent);
-  border-radius: 22px;
   background: color-mix(in srgb, var(--accent-tint) 88%, transparent);
 }
 .file-drop-overlay.is-active { visibility: visible; }
@@ -185,13 +183,12 @@ a { color: var(--accent); }
 .page-head { margin: 6px 0 20px; }
 .page-head p { margin-top: 7px; }
 .dataset-header { display: grid; gap: 10px; margin-bottom: 12px; }
-.file-actions { display: flex; justify-content: flex-end; gap: 12px; }
+.file-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .file-actions .button { min-height: var(--queue-row-height); padding-inline: 16px; }
 .file-actions svg { flex: 0 0 auto; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); min-width: 0; }
 #file-actions, #data-source, #queue, #stock-panel, #detail-title { scroll-margin-top: 12px; }
 .intake { padding: 12px 16px; }
-.intake.dragging-file { background: var(--accent-tint); outline: 2px dashed var(--accent); outline-offset: -3px; }
 .intake:not(.loaded) { padding: clamp(18px, 3.2vw, 34px); }
 .intake:not(.loaded) h2 { font-size: clamp(1.2rem, 2vw, 1.55rem); }
 .intake-main { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
@@ -373,6 +370,25 @@ td { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 dialog { border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--ink); background: var(--surface); width: min(460px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 20px; box-shadow: var(--shadow-dialog); }
 dialog::backdrop { background: color-mix(in srgb, var(--rail) 54%, transparent); }
 dialog p { margin-top: 8px; overflow-wrap: anywhere; }
+.pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; border-top: 1px solid var(--line); padding: 8px 12px; }
+.pagination .button { padding-inline: 9px; }
+.pagination span { font-size: .86rem; color: var(--muted); }
+#source-editor { width: min(660px, calc(100% - 24px)); }
+#source-editor[open], #source-form { display: flex; flex-direction: column; }
+#source-form { margin-top: 14px; min-height: 0; }
+#editor-fields { min-height: 0; overflow-y: auto; padding: 3px; margin-inline: -3px; }
+#source-form > :not(#editor-fields) { flex-shrink: 0; }
+#source-form .dialog-actions { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
+.editor-section, .editor-field { display: grid; gap: 4px; color: var(--muted); font-size: .9rem; font-weight: 600; min-width: 0; }
+.editor-section { max-width: 255px; }
+.editor-section select, .editor-field :is(input, select) { width: 100%; min-width: 0; min-height: 44px; padding: 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.editor-group { border: 0; border-top: 1px solid var(--line); margin: 15px 0 0; padding: 10px 0 0; min-width: 0; }
+.editor-group legend { font-weight: 700; padding-right: 7px; }
+.editor-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-bottom: 8px; }
+.editor-row .editor-field { flex: 1 1 140px; }
+.editor-row .editor-field.quantity { flex: 0 1 120px; }
+.editor-row .editor-material { flex: 1 1 90px; overflow-wrap: anywhere; align-self: center; }
+.editor-row > .button { flex: 0 1 auto; }
 .dialog-actions { justify-content: flex-end; margin-top: 16px; }
 #palette-dialog::backdrop { background: color-mix(in srgb, var(--rail) 16%, transparent); }
 .palette-options { display: grid; gap: 8px; min-inline-size: 0; margin: 16px 0 0; padding: 0; border: 0; }
@@ -402,26 +418,11 @@ dialog p { margin-top: 8px; overflow-wrap: anywhere; }
 @media (width > 1080px) {
   .dashboard { --queue-list-height: calc(24 * var(--queue-row-height) + var(--control-height)); }
   body { background: linear-gradient(90deg, var(--rail) 0 var(--rail-width), var(--canvas) var(--rail-width)); }
-  .file-drop-overlay { inset-inline-start: calc(var(--rail-width) + var(--drop-inset)); }
   .rail .palette-button { align-self: center; margin-top: auto; }
-  .dataset-header:has(.file-actions:not([hidden])) { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
-  .dataset-header .file-actions { margin-top: 13px; }
   .queue .card-head { padding-block: 10px; }
   .queue-filters { padding-bottom: 10px; }
   .scroll-table { max-height: var(--imported-queue-height, var(--queue-list-height)); }
   .stock-scroll { max-height: var(--stock-list-height); }
-  .dashboard:has(#requests tr:nth-child(24)):has(#stock tr:nth-child(12)) {
-    align-items: stretch;
-
-    .queue { display: flex; flex-direction: column; }
-    .panels { grid-template-rows: auto 1fr; }
-    .table-wrap { flex: 1; contain: size; max-height: none; }
-    .scroll-table {
-      min-height: var(--imported-queue-height, var(--queue-list-height));
-      max-height: var(--imported-queue-height, none);
-    }
-    .stock-scroll { min-height: var(--stock-list-height); }
-  }
   .panels > #stock-panel { grid-row: 2; }
   .request-detail[hidden] + #stock-panel { grid-row: 1 / -1; }
 }
@@ -440,15 +441,12 @@ dialog p { margin-top: 8px; overflow-wrap: anywhere; }
   .panels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .request-detail[hidden] + #stock-panel { grid-column: 1 / -1; }
 }
-@media (620px < width <= 1080px) {
-  .file-drop-overlay { inset-block-start: calc(var(--control-height) + 14px + var(--drop-inset)); }
-}
 @media (max-width: 700px) { .nav-icon { display: none; } }
 @media (max-width: 620px) {
   :root { --mobile-nav-space: calc(var(--control-height) + 16px + env(safe-area-inset-bottom)); scroll-padding-top: 0; }
   :root:has(.navigation:not([hidden])) { scroll-padding-bottom: var(--mobile-nav-space); }
   body:has(.navigation:not([hidden])) { padding-bottom: var(--mobile-nav-space); }
-  body:has(.navigation:not([hidden])) .file-drop-overlay { inset-block-end: calc(var(--mobile-nav-space) + var(--drop-inset)); }
+  body:has(.navigation:not([hidden])) .file-drop-overlay { inset-block-end: var(--mobile-nav-space); }
   .main { padding: 14px 12px 24px; }
   .rail { position: static; padding: 7px 12px; }
   .brand { padding: 0; }

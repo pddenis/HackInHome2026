@@ -7,6 +7,7 @@
   <title>Резерв материалов</title>
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
+  <script src="/editor.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">К основному содержимому</a>
@@ -61,6 +62,8 @@
         <p id="storage-warning" class="notice error" role="status" hidden></p>
       </section>
       <div id="file-actions" class="file-actions" role="group" aria-label="Действия с файлом" tabindex="-1" hidden>
+        <button id="open-editor" class="button secondary" type="button" aria-haspopup="dialog">Редактировать набор</button>
+        <button id="save-source" class="button secondary" type="button">Сохранить исходный JSON</button>
         <button id="replace-upload" class="button primary" type="button">Загрузить другой JSON</button>
         <a id="export" class="button secondary" href="/api/export" download hidden>
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
@@ -112,6 +115,7 @@
               <tbody id="requests"></tbody>
             </table>
           </div>
+          <nav id="queue-pages" class="pagination" aria-label="Страницы заявок" hidden></nav>
           <div id="queue-empty" class="queue-empty" hidden>
             <p id="queue-empty-text"></p>
             <button id="empty-reset" class="button secondary" type="button">Сбросить фильтры</button>
@@ -133,12 +137,14 @@
                 <thead><tr><th scope="col">Материал</th><th scope="col">Нужно</th><th scope="col" id="detail-available">Свободно</th><th scope="col" id="detail-short-header">Не хватает</th></tr></thead>
                 <tbody id="detail-items"></tbody>
               </table>
+              <nav id="detail-pages" class="pagination" aria-label="Страницы материалов заявки" hidden></nav>
               <section id="transfer-plan" aria-labelledby="transfer-title" hidden>
                 <h3 id="transfer-title">План перемещений</h3>
                 <table class="transfer-table" aria-labelledby="transfer-title">
                   <thead><tr><th scope="col">Откуда</th><th scope="col">Куда</th><th scope="col">Материал</th><th scope="col">Кол-во</th></tr></thead>
                   <tbody id="transfer-items"></tbody>
                 </table>
+                <nav id="transfer-pages" class="pagination" aria-label="Страницы плана перемещений" hidden></nav>
               </section>
               <div id="cancel-panel" class="card-foot" hidden>
                 <button id="cancel" class="button danger" type="button">Отменить резерв</button>
@@ -169,6 +175,7 @@
                 <tbody id="stock"></tbody>
               </table>
             </div>
+            <nav id="stock-pages" class="pagination" aria-label="Страницы остатков" hidden></nav>
             <p id="stock-empty" class="stock-empty" role="status" hidden></p>
           </section>
         </aside>
@@ -179,6 +186,25 @@
   <div id="file-drop-overlay" class="file-drop-overlay" aria-hidden="true">
     <span>Перетащите сюда JSON-файл</span>
   </div>
+
+  <dialog id="source-editor" aria-labelledby="source-editor-title">
+    <h2 id="source-editor-title">Редактировать набор</h2>
+    <p>После применения резерв будет рассчитан заново по новым данным.</p>
+    <form id="source-form">
+      <label class="editor-section"><span id="editor-mode-label">Раздел</span>
+        <select id="editor-mode" aria-labelledby="editor-mode-label">
+          <option value="stock">Склады и материалы</option>
+          <option value="requests">Заявки</option>
+        </select>
+      </label>
+      <div id="editor-fields"></div>
+      <p id="editor-error" class="notice error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="close-editor" class="button secondary" type="button">Закрыть</button>
+        <button id="apply-editor" class="button primary" type="submit">Применить изменения</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="palette-dialog" aria-labelledby="palette-title" aria-describedby="palette-description">
     <h2 id="palette-title">Цветовая палитра</h2>

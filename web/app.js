@@ -16,6 +16,7 @@ const ui = Object.fromEntries([
   "palette-options",
   "import-error-message", "import-error-details", "import-error-position", "import-error-field", "import-error-path",
   "storage-warning",
+  "open-editor", "save-source", "source-editor", "apply-editor",
 ].map((id) => [id, byId(id)]));
 
 const statuses = {
@@ -33,6 +34,10 @@ let state = null;
 let selectedId = null;
 let selectedStatus = "";
 let busy = false;
+let sourceFileHandle = null;
+let detailSelection = null;
+const pageSize = 10;
+const pagers = new Map();
 
 function restorePalette() {
   let saved;
@@ -122,7 +127,8 @@ async function run(action, errorTarget = ui.feedback) {
   if (busy) return;
   const previousFocus = document.activeElement;
   busy = true;
-  const controls = [ui.demo, ui["warehouse-demo"], ui.upload, ui["replace-upload"], ui.cancel];
+  const controls = [ui.demo, ui["warehouse-demo"], ui.upload, ui["replace-upload"], ui.cancel,
+    ui["open-editor"], ui["save-source"], ui["apply-editor"]];
   for (const control of controls) control.disabled = true;
   ui["demo-menu"].dataset.busy = "true";
   if (errorTarget === ui["import-error"]) showImportError();
@@ -150,6 +156,8 @@ function setOptions(select, placeholder, values) {
 function showDataset(loaded, name) {
   state = loaded;
   selectedId = null;
+  detailSelection = null;
+  for (const pager of pagers.values()) pager.page = 0;
   const hasData = Boolean(loaded);
   const locations = Object.keys(loaded?.warehouses ?? {}).sort();
   ui["data-source"].classList.toggle("loaded", hasData);
@@ -164,15 +172,7 @@ function showDataset(loaded, name) {
   ui["filter-warehouse-label"].hidden = locations.length === 0;
   ui["stock-location-label"].hidden = locations.length === 0;
   clearFilters();
-  const queueScroll = ui["queue-scroll"];
-  queueScroll.style.removeProperty("--imported-queue-height");
   render();
-  if (loaded && !queueScroll.hidden) {
-    const height = matchMedia("(width > 1080px)").matches
-      ? queueScroll.getBoundingClientRect().height + "px"
-      : "var(--queue-list-height)";
-    queueScroll.style.setProperty("--imported-queue-height", height);
-  }
   showImportError();
   notify(ui.feedback, "");
 }
@@ -184,9 +184,40 @@ function formatWarehouseCount(count) {
 
 function clearFilters() {
   selectedStatus = "";
+  resetPage("queue");
   ui["request-search"].value = "";
   ui["filter-material"].value = "";
   ui["filter-warehouse"].value = "";
+}
+
+function resetPage(name) {
+  const pager = pagers.get(name);
+  if (pager) pager.page = 0;
+}
+
+function paginate(name, rows, redraw) {
+  let pager = pagers.get(name);
+  if (!pager) {
+    const nav = byId(name + "-pages");
+    const back = el("button", "Назад", "button secondary");
+    const next = el("button", "Вперёд", "button secondary");
+    const label = el("span");
+    label.setAttribute("role", "status");
+    back.type = next.type = "button";
+    nav.append(back, label, next);
+    pager = { page: 0, nav, back, next, label };
+    back.addEventListener("click", () => { pager.page--; redraw(); });
+    next.addEventListener("click", () => { pager.page++; redraw(); });
+    pagers.set(name, pager);
+  }
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+  pager.page = Math.max(0, Math.min(pager.page, pages - 1));
+  pager.nav.hidden = pages === 1;
+  pager.back.disabled = pager.page === 0;
+  pager.next.disabled = pager.page === pages - 1;
+  pager.label.textContent = `${pager.page + 1} из ${pages}`;
+  const start = pager.page * pageSize;
+  return rows.slice(start, start + pageSize);
 }
 
 function render() {
@@ -221,18 +252,20 @@ function renderQueue() {
   for (const button of statusButtons) {
     button.setAttribute("aria-pressed", String(button.dataset.status === selectedStatus));
   }
-  if (!requests.some((request) => request.id === selectedId)) {
-    selectedId = requests.find((request) => request.status === "waiting")?.id
-      ?? requests[0]?.id ?? null;
+  const visible = paginate("queue", requests, renderQueue);
+  if (!visible.some((request) => request.id === selectedId)) {
+    selectedId = visible.find((request) => request.status === "waiting")?.id
+      ?? visible[0]?.id ?? null;
   }
-  ui["filter-count"].textContent = "Показано " + number.format(requests.length)
-    + " из " + number.format(state.requests.length);
+  ui["filter-count"].textContent = "Показано " + number.format(visible.length)
+    + " из " + number.format(state.requests.length)
+    + (filtered && visible.length < requests.length ? ` · Найдено ${number.format(requests.length)}` : "");
   ui["reset-filters"].disabled = !filtered;
   ui["queue-scroll"].hidden = requests.length === 0;
   ui["queue-empty"].hidden = requests.length > 0;
   ui["queue-empty-text"].textContent = filtered ? "Заявки по этим фильтрам не найдены." : "В наборе нет заявок.";
   ui["empty-reset"].hidden = !filtered;
-  renderRequests(requests);
+  renderRequests(visible);
   renderDetail();
 }
 
@@ -293,7 +326,7 @@ function renderStock() {
     ? "Свободно для новых резервов на всех складах"
     : "Свободно для новых резервов";
   const materials = quantities(stock.free_stock).filter(([code]) => code.toLowerCase().includes(search));
-  const rows = materials.map(([code, free]) => {
+  const rows = paginate("stock", materials, renderStock).map(([code, free]) => {
     const row = el("tr");
     row.append(el("td", code), el("td", free, "number"), el("td", number.format(stock.stock[code]), "quiet"));
     return row;
@@ -311,6 +344,11 @@ function renderDetail() {
   const request = state.requests.find((item) => item.id === selectedId);
   ui["detail-panel"].hidden = !request;
   if (!request) return;
+  if (detailSelection !== request.id) {
+    detailSelection = request.id;
+    resetPage("detail");
+    resetPage("transfer");
+  }
   ui["detail-title"].textContent = "Заявка " + request.id;
   ui["detail-status"].replaceChildren(statusPill(request.status));
 
@@ -329,7 +367,7 @@ function renderDetail() {
   ui["detail-short-header"].hidden = !waiting;
   ui["cancel-panel"].hidden = !reserved;
 
-  const rows = quantities(request.items).map(([code, needed]) => {
+  const rows = paginate("detail", quantities(request.items), renderDetail).map(([code, needed]) => {
     const row = el("tr");
     row.append(el("td", code), el("td", needed));
     if (!cancelled) row.append(el("td", reserved ? needed : number.format(state.free_stock[code])));
@@ -343,7 +381,7 @@ function renderDetail() {
 
   const transfers = request.transfers ?? [];
   ui["transfer-plan"].hidden = transfers.length === 0;
-  ui["transfer-items"].replaceChildren(...transfers.map((transfer) => {
+  ui["transfer-items"].replaceChildren(...paginate("transfer", transfers, renderDetail).map((transfer) => {
     const row = el("tr");
     row.append(el("td", transfer.from), el("td", transfer.to),
       el("td", transfer.material), el("td", number.format(transfer.quantity), "number"));
@@ -354,14 +392,16 @@ function renderDetail() {
 for (const button of statusButtons) {
   button.addEventListener("click", () => {
     selectedStatus = button.dataset.status;
+    resetPage("queue");
     renderQueue();
   });
 }
-ui["request-search"].addEventListener("input", renderQueue);
-ui["filter-material"].addEventListener("change", renderQueue);
-ui["filter-warehouse"].addEventListener("change", renderQueue);
-ui["stock-search"].addEventListener("input", renderStock);
-ui["stock-location"].addEventListener("change", renderStock);
+for (const [id, event] of [["request-search", "input"], ["filter-material", "change"], ["filter-warehouse", "change"]]) {
+  ui[id].addEventListener(event, () => { resetPage("queue"); renderQueue(); });
+}
+for (const [id, event] of [["stock-search", "input"], ["stock-location", "change"]]) {
+  ui[id].addEventListener(event, () => { resetPage("stock"); renderStock(); });
+}
 for (const button of [ui["reset-filters"], ui["empty-reset"]]) {
   button.addEventListener("click", () => {
     clearFilters();
@@ -370,21 +410,42 @@ for (const button of [ui["reset-filters"], ui["empty-reset"]]) {
   });
 }
 
-function importFile(file) {
+function importFile(file, fileHandle = null) {
   return run(async () => {
     const loaded = await api("import", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Source-Name": encodeURIComponent(file.name) },
       body: file,
+      sourceHandle: fileHandle,
     }).catch((error) => {
       throw new Error(`Не удалось загрузить файл «${file.name}». ${error.message}`, { cause: error });
     });
+    sourceFileHandle = fileHandle;
     showDataset(loaded, file.name);
   }, ui["import-error"]);
 }
 
+const jsonFileTypes = [{ description: "JSON", accept: { "application/json": [".json"] } }];
+
+async function chooseInputFile() {
+  if (typeof globalThis.showOpenFilePicker === "function") {
+    try {
+      const [handle] = await globalThis.showOpenFilePicker({ types: jsonFileTypes });
+      if (handle) await importFile(await handle.getFile(), handle);
+      return;
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      if (error.name !== "SecurityError" && error.name !== "NotAllowedError") {
+        showImportError(new Error("Не удалось открыть выбранный файл."));
+        return;
+      }
+    }
+  }
+  ui.file.click();
+}
+
 for (const button of [ui.upload, ui["replace-upload"]]) {
-  button.addEventListener("click", () => ui.file.click());
+  button.addEventListener("click", chooseInputFile);
 }
 ui.file.addEventListener("change", () => {
   const file = ui.file.files[0];
@@ -394,20 +455,22 @@ ui.file.addEventListener("change", () => {
 
 const intake = ui["data-source"];
 const dropOverlay = ui["file-drop-overlay"];
-const wideDropArea = matchMedia("(hover: hover) and (pointer: fine)");
 const isFileDrag = (event) => event.dataTransfer?.types.includes("Files");
 
 function findDropTarget(event) {
-  if (busy || ui.confirmation.open || ui["palette-dialog"].open) return null;
-  if (!wideDropArea.matches) return intake.contains(event.target) ? intake : null;
-  const { left, right, top, bottom } = dropOverlay.getBoundingClientRect();
-  const { clientX: x, clientY: y } = event;
-  return x >= left && x < right && y >= top && y < bottom ? dropOverlay : null;
+  if (busy || ui.confirmation.open || ui["palette-dialog"].open || ui["source-editor"].open ||
+      event.target.closest?.(".rail")) return null;
+  return dropOverlay;
 }
 
 function showDropTarget(target) {
+  if (target) {
+    const rail = document.querySelector(".rail").getBoundingClientRect();
+    const topBar = matchMedia("(max-width: 1080px)").matches;
+    dropOverlay.style.setProperty("--drop-top", `${topBar ? Math.max(0, rail.bottom) : 0}px`);
+    dropOverlay.style.setProperty("--drop-left", `${topBar ? 0 : rail.right}px`);
+  }
   dropOverlay.classList.toggle("is-active", target === dropOverlay);
-  intake.classList.toggle("dragging-file", target === intake);
 }
 
 function clearFileDrag() {
@@ -444,12 +507,14 @@ document.addEventListener("drop", async (event) => {
   const target = findDropTarget(event);
   clearFileDrag();
   if (!target) return;
-  const { files } = event.dataTransfer;
+  const files = Array.from(event.dataTransfer.files);
   if (!files.length) return;
   if (files.length > 1) {
     showImportError(new Error("Перетащите один JSON-файл за раз."));
   } else {
-    await importFile(files[0]);
+    const item = Array.from(event.dataTransfer.items ?? []).find((entry) => entry.kind === "file");
+    const handle = await item?.getAsFileSystemHandle?.().catch(() => null);
+    await importFile(files[0], handle?.kind === "file" ? handle : null);
   }
   if (target === dropOverlay) intake.scrollIntoView({ block: "nearest" });
 });
@@ -458,7 +523,9 @@ function loadExample(path, name) {
   ui["demo-menu"].open = false;
   ui["demo-menu"].querySelector("summary").focus();
   return run(async () => {
-    showDataset(await api(path, { method: "POST", headers: { "X-Source-Name": encodeURIComponent(name) } }), name);
+    const loaded = await api(path, { method: "POST", headers: { "X-Source-Name": encodeURIComponent(name) } });
+    sourceFileHandle = null;
+    showDataset(loaded, name);
   }, ui["import-error"]);
 }
 

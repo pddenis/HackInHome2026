@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -130,6 +131,86 @@ func TestStateReturnsSourceNameAfterReload(t *testing.T) {
 	}
 	if restored.SourceName != name || len(restored.Requests) != 1 || restored.Requests[0].Status != reserve.Cancelled {
 		t.Fatalf("unexpected restored state: %+v", restored)
+	}
+}
+
+func TestEditSourcePreservesCancellationAndRejectsStaleDraft(t *testing.T) {
+	handler := (&application{}).routes()
+	call := func(method, path, body, revision string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		request := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		request.Header.Set("If-Match", revision)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != want {
+			t.Fatalf("%s %s: got %d instead of %d: %s", method, path, response.Code, want, response.Body)
+		}
+		return response
+	}
+	const requests = `"requests":[{"id":"R1","priority":1,"items":{"A":1}},{"id":"R2","priority":2,"items":{"A":1}}]`
+	call(http.MethodPost, "/api/import", `{"stock":{"A":1},`+requests+`}`, "", http.StatusOK)
+	call(http.MethodPost, "/api/cancel", `{"id":"R1"}`, "", http.StatusOK)
+	var original reserve.Source
+	if err := json.Unmarshal(call(http.MethodGet, "/api/source", "", "", http.StatusOK).Body.Bytes(), &original); err != nil {
+		t.Fatal(err)
+	}
+	call(http.MethodPost, "/api/edit", `{"stock":{"A":-1},`+requests+`}`, original.Revision, http.StatusBadRequest)
+	response := call(http.MethodPost, "/api/edit", `{"stock":{"A":2,"B":3},`+requests+`}`, original.Revision, http.StatusOK)
+	var result reserve.Snapshot
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Stock["A"] != 2 || result.FreeStock["A"] != 1 || result.FreeStock["B"] != 3 ||
+		result.Requests[0].Status != reserve.Cancelled || result.Requests[1].Status != reserve.Reserved {
+		t.Fatalf("unexpected edited state: %+v", result)
+	}
+	call(http.MethodPost, "/api/edit", `{"stock":{"A":1},`+requests+`}`, original.Revision, http.StatusConflict)
+}
+
+func TestEditAndSaveAttachedJSON(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "original.json")
+	original := []byte(`{"stock":{"A":1},"requests":[]}`)
+	if err := os.WriteFile(filename, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := &application{}
+	if err := app.openDiskSource(filename); err != nil {
+		t.Fatal(err)
+	}
+	handler := app.routes()
+	call := func(endpoint, body, revision string, want int) {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/"+endpoint, bytes.NewBufferString(body))
+		request.Header.Set("If-Match", revision)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != want {
+			t.Fatalf("%s: got %d instead of %d: %s", endpoint, response.Code, want, response.Body)
+		}
+	}
+	read := func() []byte {
+		t.Helper()
+		data, err := os.ReadFile(filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	call("edit", `{"stock":{"A":7},"requests":[]}`, app.session.Source().Revision, http.StatusOK)
+	if !bytes.Equal(read(), original) {
+		t.Fatal("applying edits wrote to disk without the save action")
+	}
+	call("save-source", "", app.session.Source().Revision, http.StatusOK)
+	var saved struct{ Stock reserve.Quantities }
+	if err := json.Unmarshal(read(), &saved); err != nil || saved.Stock["A"] != 7 {
+		t.Fatalf("edited JSON was not written: %+v (%v)", saved, err)
+	}
+	if err := os.WriteFile(filename, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	call("save-source", "", app.session.Source().Revision, http.StatusConflict)
+	if !bytes.Equal(read(), original) {
+		t.Fatal("an external update was overwritten")
 	}
 }
 

@@ -28,20 +28,37 @@ func main() {
 			if session != nil {
 				data = session.Snapshot()
 			}
+		case "source":
+			if session == nil {
+				return reply(nil, errors.New("Сначала загрузите набор."))
+			}
+			data = session.Source()
+		case "edit":
+			if session == nil {
+				return reply(nil, errors.New("Сначала загрузите набор."))
+			}
+			input := args[1]
+			raw, readErr := readFile(input.Get("file"))
+			if readErr != nil {
+				return reply(nil, readErr)
+			}
+			next, editErr := session.Edit(raw, input.Get("revision").String())
+			if editErr != nil {
+				return reply(nil, editErr)
+			}
+			session = next
+			data = map[string]any{"state": session.Snapshot(), "excluded": session.CancelledIDs()}
 		case "demo", "demo-warehouses", "import", "restore":
 			source, file := action, args[1]
-			var cancelled []string
+			var cancelled, excluded []string
 			if action == "restore" {
 				record := args[1]
 				source, file = record.Get("source").String(), record.Get("file")
-				ids := record.Get("cancelled")
-				cancelled = make([]string, ids.Length())
-				for index := range cancelled {
-					cancelled[index] = ids.Index(index).String()
-				}
+				cancelled = readIDs(record.Get("cancelled"))
+				excluded = readIDs(record.Get("excluded"))
 			}
 			var next *reserve.Session
-			next, err = loadSession(source, file, cancelled)
+			next, err = loadSession(source, file, cancelled, excluded)
 			if err == nil {
 				session = next
 				data = session.Snapshot()
@@ -69,7 +86,31 @@ func main() {
 	select {}
 }
 
-func loadSession(source string, file js.Value, cancelled []string) (*reserve.Session, error) {
+func readIDs(ids js.Value) []string {
+	if !ids.Truthy() {
+		return nil
+	}
+	result := make([]string, ids.Length())
+	for index := range result {
+		result[index] = ids.Index(index).String()
+	}
+	return result
+}
+
+func readFile(file js.Value) ([]byte, error) {
+	if !file.InstanceOf(js.Global().Get("Uint8Array")) {
+		return nil, errors.New("Файл набора недоступен.")
+	}
+	size := file.Get("byteLength").Int()
+	if size > maxImportBytes {
+		return nil, errors.New("Размер файла превышает 8 МБ.")
+	}
+	data := make([]byte, size)
+	js.CopyBytesToGo(data, file)
+	return data, nil
+}
+
+func loadSession(source string, file js.Value, cancelled, excluded []string) (*reserve.Session, error) {
 	var raw []byte
 	switch source {
 	case "demo":
@@ -77,20 +118,15 @@ func loadSession(source string, file js.Value, cancelled []string) (*reserve.Ses
 	case "demo-warehouses":
 		raw = warehouseDemo
 	case "import":
-		if !file.InstanceOf(js.Global().Get("Uint8Array")) {
-			return nil, errors.New("Файл набора недоступен.")
+		var err error
+		if raw, err = readFile(file); err != nil {
+			return nil, err
 		}
-		size := file.Get("byteLength").Int()
-		if size > maxImportBytes {
-			return nil, errors.New("Размер файла превышает 8 МБ.")
-		}
-		raw = make([]byte, size)
-		js.CopyBytesToGo(raw, file)
 	default:
 		return nil, errors.New("Неизвестный источник данных.")
 	}
 
-	session, err := reserve.Load(raw)
+	session, err := reserve.RestoreSource(raw, excluded)
 	if err != nil {
 		return nil, err
 	}
