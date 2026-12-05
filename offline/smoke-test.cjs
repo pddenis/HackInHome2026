@@ -64,6 +64,15 @@ const settle = async () => {
   while (vm.runInThisContext("busy")) await new Promise(setImmediate);
 };
 const rows = () => get("requests").children.map(row => row.children[0].children[0].textContent);
+async function exportResult() {
+  downloadURL = undefined;
+  get("export").click();
+  await settle();
+  assert.ok(downloadURL);
+  return (await fetch(downloadURL)).json();
+}
+const reference = (filename) =>
+  JSON.parse(fs.readFileSync(path.join(__dirname, "..", "testdata", "reference", filename), "utf8"));
 function enter(id, value, event = "change") {
   get(id).value = value;
   get(id).listeners[event]();
@@ -93,6 +102,14 @@ function enter(id, value, event = "change") {
   assert.equal(get("import-error").hidden, false);
   assert.equal(get("data-title").textContent, "Пример · Один склад");
   assert.equal(rows().length, 4);
+  assert.deepEqual(await exportResult(), reference("expected_before_cancel.json"));
+
+  get("requests").children[1].click();
+  get("cancel").click();
+  get("confirmation").returnValue = "cancel";
+  get("confirmation").listeners.close();
+  await settle();
+  assert.deepEqual(await exportResult(), reference("expected_after_cancel_R101.json"));
 
   get("warehouse-demo").click();
   await settle();
@@ -117,10 +134,7 @@ function enter(id, value, event = "change") {
   assert.match(get("feedback").textContent, /R102/);
   harnessButtons[3].click();
   assert.deepEqual(rows(), ["R101"]);
-  get("export").click();
-  await settle();
-  assert.ok(downloadURL);
-  const output = await (await fetch(downloadURL)).json();
+  const output = await exportResult();
   assert.equal(output.requests.length, 4);
   assert.equal(output.warehouses.SOUTH.ONT, 1);
   console.log("Both demos, search and filters, failed import, transfers, cancellation and full export passed.");
