@@ -1,0 +1,10 @@
+{
+  "warehouses": {
+    "Склад 1": {"A": 1},
+    "Склад 2": {"A": 1}
+  },
+  "requests": [
+    {"id": "R2", "priority": 2, "warehouse": "Склад 2", "items": {"A": 1}},
+    {"id": "R1", "priority": 1, "warehouse": "Склад 1", "items": {"A": 3}}
+  ]
+}

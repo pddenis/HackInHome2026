@@ -195,3 +195,55 @@ func TestWarehouseDemoWorkflow(t *testing.T) {
 		t.Fatalf("final free stock = %+v; warehouses = %+v", after.FreeStock, after.Warehouses)
 	}
 }
+
+func TestPriorityExamplesAcrossTwoWarehouses(t *testing.T) {
+	tests := []struct {
+		fixture string
+		want    reserve.Export
+	}{
+		{
+			fixture: "08-priority-transfer.json",
+			want: reserve.Export{
+				Requests: []reserve.ExportRequest{
+					{ID: "R1", Status: reserve.Reserved, Warehouse: "Склад 1", Shortages: reserve.Quantities{},
+						Transfers: []reserve.Transfer{{From: "Склад 2", To: "Склад 1", Material: "A", Quantity: 1}}},
+					{ID: "R2", Status: reserve.Waiting, Warehouse: "Склад 2", Shortages: reserve.Quantities{"A": 1}},
+				},
+				FreeStock: reserve.Quantities{"A": 0},
+				Warehouses: reserve.Warehouses{
+					"Склад 1": {"A": 0},
+					"Склад 2": {"A": 0},
+				},
+			},
+		},
+		{
+			fixture: "09-priority-insufficient.json",
+			want: reserve.Export{
+				Requests: []reserve.ExportRequest{
+					{ID: "R1", Status: reserve.Waiting, Warehouse: "Склад 1", Shortages: reserve.Quantities{"A": 2}},
+					{ID: "R2", Status: reserve.Reserved, Warehouse: "Склад 2", Shortages: reserve.Quantities{}},
+				},
+				FreeStock: reserve.Quantities{"A": 1},
+				Warehouses: reserve.Warehouses{
+					"Склад 1": {"A": 1},
+					"Склад 2": {"A": 0},
+				},
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.fixture, func(t *testing.T) {
+			data, err := os.ReadFile("testdata/import/valid/" + test.fixture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := reserve.Load(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := session.Export(); !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("export = %+v, want %+v", got, test.want)
+			}
+		})
+	}
+}
