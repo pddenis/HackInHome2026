@@ -3,7 +3,7 @@
 const byId = (id) => document.getElementById(id);
 const ui = Object.fromEntries([
   "demo", "warehouse-demo", "demo-menu", "upload", "replace-upload", "file", "feedback", "import-error",
-  "intro", "navigation", "file-actions", "export", "data-source", "data-title", "data-description", "workspace",
+  "intro-description", "navigation", "file-actions", "export", "data-source", "data-title", "data-description", "workspace",
   "file-drop-overlay",
   "queue-scroll", "requests", "stock", "stock-description", "detail-panel", "detail-title", "detail-context",
   "detail-status", "detail-note", "detail-available",
@@ -12,8 +12,7 @@ const ui = Object.fromEntries([
   "filter-material", "filter-warehouse-label", "filter-warehouse", "filter-count",
   "reset-filters", "queue-empty", "queue-empty-text", "empty-reset", "stock-location-label",
   "stock-location", "stock-search", "stock-scroll", "stock-empty",
-  "transfer-plan", "transfer-items", "open-palette", "palette-dialog",
-  "palette-options",
+  "transfer-plan", "transfer-items", "palette-options", "rows-per-page",
   "import-error-message", "import-error-details", "import-error-position", "import-error-field", "import-error-path",
   "storage-warning",
   "open-editor", "save-source", "source-editor", "apply-editor",
@@ -30,22 +29,38 @@ const warehouseCount = new Intl.PluralRules("ru-RU");
 const statusButtons = Array.from(ui["status-filters"].querySelectorAll("button"));
 const paletteOptions = Array.from(ui["palette-options"].querySelectorAll("input"));
 const palettePreference = "material-reserve.palette";
+const pageSizePreference = "material-reserve.page-size";
+const pageSizes = [5, 10, 20, 50];
+const pages = ["home", "analytics", "settings"];
+const pageLinks = ui.navigation.querySelectorAll("a[data-page]");
+let currentPage = "home";
 let state = null;
 let selectedId = null;
 let selectedStatus = "";
 let busy = false;
 let sourceFileHandle = null;
 let detailSelection = null;
-const pageSize = 10;
+let pageSize = 10;
 const pagers = new Map();
 
-function restorePalette() {
-  let saved;
+function readPreference(key) {
   try {
-    saved = localStorage.getItem(palettePreference);
+    return localStorage.getItem(key);
   } catch {
-    return;
+    return null;
   }
+}
+
+function savePreference(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // The preference still applies for this session.
+  }
+}
+
+function restorePalette() {
+  const saved = readPreference(palettePreference);
   const choice = paletteOptions.find((option) => option.value === saved);
   if (choice) {
     choice.checked = true;
@@ -56,21 +71,52 @@ function restorePalette() {
 for (const choice of paletteOptions) {
   choice.addEventListener("change", () => {
     document.documentElement.dataset.palette = choice.value;
-    try {
-      localStorage.setItem(palettePreference, choice.value);
-    } catch {
-      // The palette still applies when browser storage is unavailable.
-    }
+    savePreference(palettePreference, choice.value);
   });
 }
-ui["open-palette"].addEventListener("click", () => {
-  ui["palette-dialog"].showModal();
-  paletteOptions.find((choice) => choice.checked)?.focus({ preventScroll: true });
-});
-ui["palette-dialog"].addEventListener("close", () => {
-  ui["open-palette"].focus({ preventScroll: true });
-});
 restorePalette();
+
+const savedPageSize = Number(readPreference(pageSizePreference));
+if (pageSizes.includes(savedPageSize)) pageSize = savedPageSize;
+ui["rows-per-page"].value = String(pageSize);
+ui["rows-per-page"].addEventListener("change", () => {
+  const nextSize = Number(ui["rows-per-page"].value);
+  if (!pageSizes.includes(nextSize) || nextSize === pageSize) return;
+  pageSize = nextSize;
+  savePreference(pageSizePreference, String(pageSize));
+  for (const pager of pagers.values()) pager.page = 0;
+  render();
+});
+
+function renderPage(focus = false) {
+  const hash = (globalThis.location?.hash ?? "").slice(1);
+  const page = pages.includes(hash) ? hash : "home";
+  const changed = currentPage !== page;
+  currentPage = page;
+  for (const name of pages) byId(name).hidden = currentPage !== name;
+  for (const link of pageLinks) {
+    if (link.dataset.page === currentPage) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  if (currentPage === "analytics") renderAnalytics();
+  if (focus && changed) {
+    globalThis.scrollTo(0, 0);
+    byId(currentPage + "-title").focus({ preventScroll: true });
+  }
+}
+
+globalThis.addEventListener?.("hashchange", () => renderPage(true));
+byId("skip-link").addEventListener("click", (event) => {
+  event.preventDefault();
+  byId(currentPage + "-title").focus();
+});
+
+function showHome() {
+  if (currentPage !== "home") {
+    globalThis.location.hash = "home";
+    renderPage(true);
+  }
+}
 
 function el(tag, value = "", className = "") {
   const node = document.createElement(tag);
@@ -221,12 +267,12 @@ function paginate(name, rows, redraw) {
 }
 
 function render() {
-  ui.intro.hidden = Boolean(state);
-  ui.navigation.hidden = !state;
+  ui["intro-description"].hidden = Boolean(state);
   ui["file-actions"].hidden = !state;
   ui.upload.hidden = Boolean(state);
   ui.workspace.hidden = !state;
   ui.export.hidden = !state;
+  if (currentPage === "analytics") renderAnalytics();
   if (!state) return;
   const counts = { reserved: 0, waiting: 0, cancelled: 0 };
   for (const request of state.requests) counts[request.status] += 1;
@@ -412,6 +458,7 @@ for (const button of [ui["reset-filters"], ui["empty-reset"]]) {
 
 function importFile(file, fileHandle = null) {
   return run(async () => {
+    showHome();
     const loaded = await api("import", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Source-Name": encodeURIComponent(file.name) },
@@ -458,7 +505,7 @@ const dropOverlay = ui["file-drop-overlay"];
 const isFileDrag = (event) => event.dataTransfer?.types.includes("Files");
 
 function findDropTarget(event) {
-  if (busy || ui.confirmation.open || ui["palette-dialog"].open || ui["source-editor"].open ||
+  if (busy || ui.confirmation.open || ui["source-editor"].open ||
       event.target.closest?.(".rail")) return null;
   return dropOverlay;
 }
@@ -510,6 +557,7 @@ document.addEventListener("drop", async (event) => {
   const files = Array.from(event.dataTransfer.files);
   if (!files.length) return;
   if (files.length > 1) {
+    showHome();
     showImportError(new Error("Перетащите один JSON-файл за раз."));
   } else {
     const item = Array.from(event.dataTransfer.items ?? []).find((entry) => entry.kind === "file");
@@ -575,6 +623,7 @@ ui.confirmation.addEventListener("close", () => {
   });
 });
 
+renderPage();
 render();
 run(async () => {
   const loaded = await api("state");

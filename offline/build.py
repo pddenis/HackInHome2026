@@ -40,6 +40,7 @@ def build():
         "<style>\n" + read(WEB / "styles.css") + "</style>",
     )
     html = replace_once(html, '  <script src="/app.js" defer></script>\n', "")
+    html = replace_once(html, '  <script src="/analytics.js" defer></script>\n', "")
     html = replace_once(html, '  <script src="/editor.js" defer></script>\n', "")
 
     app = read(WEB / "app.js")
@@ -60,6 +61,7 @@ def build():
             "<!--\n" + read(goroot / "LICENSE") + "-->",
             script(read(runtime)),
             script(adapter),
+            script(read(WEB / "analytics.js")),
             script(app + read(OFFLINE / "download.js")),
             script(read(WEB / "editor.js")),
             "</body>",
