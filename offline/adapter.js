@@ -44,6 +44,27 @@ async function useSessionStore(mode, operation) {
   });
 }
 
+function checkpointOperations(saved) {
+  if ("operations" in saved) {
+    if (!Array.isArray(saved.operations) || saved.operations.some((step) =>
+      step?.action === "cancel" ? typeof step.id !== "string"
+        : step?.action !== "recalculate" && step?.action !== "restore-local")) {
+      throw new Error("Сохранённые данные повреждены.");
+    }
+    return saved.operations;
+  }
+
+  // Older saves recorded at most one recalculation alongside the cancellations.
+  const { cancelled, recalculateAfter = 0 } = saved;
+  if (!Array.isArray(cancelled) || cancelled.some((id) => typeof id !== "string")
+    || !Number.isInteger(recalculateAfter) || recalculateAfter < -1 || recalculateAfter > cancelled.length) {
+    throw new Error("Сохранённые данные повреждены.");
+  }
+  const operations = cancelled.map((id) => ({ action: "cancel", id }));
+  if (recalculateAfter >= 0) operations.splice(recalculateAfter, 0, { action: "recalculate" });
+  return operations;
+}
+
 async function restoreCheckpoint() {
   if (activeCheckpoint) {
     return { ...callReserve("state"), source_name: activeCheckpoint.name };
@@ -57,12 +78,12 @@ async function restoreCheckpoint() {
   if (!saved) return callReserve("state");
 
   try {
-    if (typeof saved.name !== "string" || !Array.isArray(saved.cancelled) ||
-      saved.cancelled.some((id) => typeof id !== "string")) {
+    if (typeof saved.name !== "string") {
       throw new Error("Сохранённые данные повреждены.");
     }
-    const state = callReserve("restore", saved);
-    activeCheckpoint = saved;
+    const checkpoint = { source: saved.source, file: saved.file, name: saved.name, operations: checkpointOperations(saved) };
+    const state = callReserve("restore", checkpoint);
+    activeCheckpoint = checkpoint;
     return { ...state, source_name: saved.name };
   } catch {
     notify(ui["storage-warning"], "Не удалось восстановить сохранённый набор. Загрузите файл ещё раз.");
@@ -106,11 +127,12 @@ async function api(path, options) {
     input = JSON.parse(options.body).id;
   }
   const result = callReserve(path, input);
-  if (path === "import" || path === "demo" || path === "demo-warehouses") {
+  if (path === "import" || path === "demo" || path === "demo-warehouses" || path === "demo-warehouse-classes") {
     const name = decodeURIComponent(options?.headers?.["X-Source-Name"] ?? "") || "Текущий набор";
-    await rememberCheckpoint({ source: path, name, file: input, cancelled: [] });
-  } else if (path === "cancel" && activeCheckpoint) {
-    await rememberCheckpoint({ ...activeCheckpoint, cancelled: [...activeCheckpoint.cancelled, result.change.id] });
+    await rememberCheckpoint({ source: path, name, file: input, operations: [] });
+  } else if (activeCheckpoint && (path === "cancel" || path === "recalculate" || path === "restore-local")) {
+    const step = path === "cancel" ? { action: path, id: result.change.id } : { action: path };
+    await rememberCheckpoint({ ...activeCheckpoint, operations: [...activeCheckpoint.operations, step] });
   }
   return result;
 }

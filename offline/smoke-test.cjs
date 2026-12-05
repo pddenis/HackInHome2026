@@ -96,6 +96,13 @@ function enter(id, value, event = "change") {
 
   get("warehouse-demo").click();
   await settle();
+  assert.equal(get("recalculate").hidden, false);
+  assert.equal(get("recalculate").disabled, false);
+  assert.equal(get("transfer-plan").hidden, true);
+  get("recalculate").click();
+  await settle();
+  assert.equal(get("recalculate").disabled, false);
+  assert.equal(get("recalculate").textContent, "Вернуть расчёт");
   assert.equal(get("import-error").hidden, true);
   assert.equal(get("data-description").textContent, "3 склада");
   assert.deepEqual(get("filter-warehouse").children.map(option => option.value), ["", "MAIN", "NORTH", "SOUTH"]);
@@ -123,5 +130,42 @@ function enter(id, value, event = "change") {
   const output = await (await fetch(downloadURL)).json();
   assert.equal(output.requests.length, 4);
   assert.equal(output.warehouses.SOUTH.ONT, 1);
-  console.log("Both demos, search and filters, failed import, transfers, cancellation and full export passed.");
+
+  get("warehouse-classes-demo").click();
+  await settle();
+  assert.equal(get("data-description").textContent, "4 склада");
+  enter("request-search", "R104", "input");
+  assert.deepEqual(get("detail-items").children[0].children.map(cell => cell.textContent),
+    ["CABLE", "1", "0", "1"]);
+  get("recalculate").click();
+  await settle();
+  assert.deepEqual(get("detail-items").children[0].children.map(cell => cell.textContent),
+    ["CABLE", "1", "1"]);
+  assert.deepEqual(get("transfer-items").children.map(row => row.children.map(cell => cell.textContent)),
+    [["MID", "MAIN", "CABLE", "1"]]);
+  get("recalculate").click();
+  await settle();
+  assert.equal(get("recalculate").textContent, "Пересчитать");
+  assert.deepEqual(get("detail-items").children[0].children.map(cell => cell.textContent),
+    ["CABLE", "1", "0", "1"]);
+  assert.equal(get("transfer-plan").hidden, true);
+  get("recalculate").click();
+  await settle();
+  enter("request-search", "R103", "input");
+  assert.deepEqual(get("transfer-items").children.map(row => row.children.map(cell => cell.textContent)),
+    [["WEST", "MAIN", "FIBER", "1"]]);
+  enter("request-search", "R102", "input");
+  assert.equal(get("detail-available").textContent, "Доступно");
+  assert.deepEqual(get("detail-items").children[0].children.map(cell => cell.textContent),
+    ["CLIP", "1", "0", "1"]);
+  get("reset-filters").click();
+  get("requests").children[0].click();
+  assert.deepEqual(get("transfer-items").children.map(row => row.children.map(cell => cell.textContent)),
+    [["NEAR", "MAIN", "CORD", "1"], ["MID", "MAIN", "ONT", "1"]]);
+  get("cancel").click();
+  get("confirmation").returnValue = "cancel";
+  get("confirmation").listeners.close();
+  await settle();
+  assert.match(get("feedback").textContent, /R201, R301/);
+  console.log("Demos, search and filters, failed import, classified transfers, cancellation and full export passed.");
 })().catch(err => { console.error(err); process.exitCode = 1; });

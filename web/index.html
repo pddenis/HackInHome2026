@@ -20,7 +20,10 @@
       <a href="#queue"><span class="nav-icon queue-icon" aria-hidden="true"></span>Заявки</a>
       <a href="#stock-panel"><span class="nav-icon stock-icon" aria-hidden="true"></span>Остатки</a>
     </nav>
-    <button id="open-palette" class="button secondary palette-button" type="button" aria-haspopup="dialog" aria-controls="palette-dialog">Палитра</button>
+    <div class="rail-actions">
+      <button id="recalculate" class="button recalculate-button" type="button" aria-label="Пересчитать с перевозками" title="Пересчитать с перевозками" hidden>Пересчитать</button>
+      <button id="open-palette" class="button secondary palette-button" type="button" aria-haspopup="dialog" aria-controls="palette-dialog">Палитра</button>
+    </div>
   </aside>
 
   <main id="main" class="main">
@@ -46,6 +49,7 @@
               <div class="examples-options">
                 <button id="demo" type="button">Один склад</button>
                 <button id="warehouse-demo" type="button">Три склада</button>
+                <button id="warehouse-classes-demo" type="button">Связи складов</button>
               </div>
             </details>
           </div>

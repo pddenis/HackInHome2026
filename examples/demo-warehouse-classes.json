@@ -1,0 +1,22 @@
+{
+  "warehouses": {
+    "MAIN": {"CORD": 1},
+    "NEAR": {"CORD": 2, "ADAPTER": 2},
+    "MID": {"ONT": 3, "CLIP": 1, "CABLE": 4},
+    "WEST": {"FIBER": 3}
+  },
+  "warehouse_classes": {
+    "MAIN": {"NEAR": 1, "MID": 2}
+  },
+  "requests": [
+    {"id": "R101", "priority": 1, "warehouse": "MAIN", "items": {"CORD": 2, "ONT": 1}},
+    {"id": "R102", "priority": 1, "warehouse": "MAIN", "items": {"CLIP": 1}},
+    {"id": "R103", "priority": 1, "warehouse": "MAIN", "items": {"FIBER": 1}},
+    {"id": "R104", "priority": 1, "warehouse": "MAIN", "items": {"CABLE": 1}},
+    {"id": "R201", "priority": 2, "warehouse": "NEAR", "items": {"CORD": 2}},
+    {"id": "R202", "priority": 2, "warehouse": "MID", "items": {"CLIP": 1}},
+    {"id": "R203", "priority": 2, "warehouse": "MAIN", "items": {"ADAPTER": 1}},
+    {"id": "R301", "priority": 3, "warehouse": "MID", "items": {"ONT": 3}},
+    {"id": "R302", "priority": 3, "warehouse": "NEAR", "items": {"ADAPTER": 2}}
+  ]
+}

@@ -165,6 +165,23 @@ func TestWarehouseDemoWorkflow(t *testing.T) {
 	}
 
 	call(http.MethodPost, "/api/demo-warehouses", "")
+	local := readExport()
+	for i, request := range local.Requests {
+		wantStatus := reserve.Waiting
+		if i == 0 {
+			wantStatus = reserve.Reserved
+		}
+		if request.Status != wantStatus || len(request.Transfers) != 0 {
+			t.Fatalf("unexpected local allocation: %+v", local.Requests)
+		}
+	}
+	var recalculated reserve.Snapshot
+	if err := json.Unmarshal(call(http.MethodPost, "/api/recalculate", "").Body.Bytes(), &recalculated); err != nil {
+		t.Fatal(err)
+	}
+	if !recalculated.TransfersEnabled {
+		t.Fatal("manual recalculation did not enable transfers")
+	}
 	before := readExport()
 	if before.Requests[0].Status != reserve.Reserved || len(before.Requests[0].Transfers) != 0 {
 		t.Fatalf("R103 should use only its own stock: %+v", before.Requests[0])
@@ -180,6 +197,15 @@ func TestWarehouseDemoWorkflow(t *testing.T) {
 	wantR104 := []reserve.Transfer{transfer("MAIN", "SOUTH", "ADAPTER", 1)}
 	if !reflect.DeepEqual(before.Requests[3].Transfers, wantR104) {
 		t.Fatalf("R104 should use its own adapter before the transfer: %+v", before.Requests[3].Transfers)
+	}
+
+	call(http.MethodPost, "/api/restore-local", "")
+	if restored := readExport(); !reflect.DeepEqual(restored, local) {
+		t.Fatalf("restored export = %+v, want %+v", restored, local)
+	}
+	call(http.MethodPost, "/api/recalculate", "")
+	if repeated := readExport(); !reflect.DeepEqual(repeated, before) {
+		t.Fatalf("second recalculation = %+v, want %+v", repeated, before)
 	}
 
 	call(http.MethodPost, "/api/cancel", `{"id":"R101"}`)

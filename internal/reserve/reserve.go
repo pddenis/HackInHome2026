@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	maxRequests  = 500
-	maxMaterials = 100
-	maxItems     = 20
+	maxRequests    = 500
+	maxMaterials   = 100
+	maxItems       = 20
+	lowestPriority = 3
 	// The browser and Go must represent the same integer for every quantity.
 	maxQuantity int64 = 9_007_199_254_740_991
 )
@@ -71,9 +72,10 @@ type Request struct {
 type Warehouses map[string]Quantities
 
 type input struct {
-	Stock      Quantities `json:"stock"`
-	Warehouses Warehouses `json:"warehouses"`
-	Requests   []Request  `json:"requests"`
+	Stock            Quantities      `json:"stock"`
+	Warehouses       Warehouses      `json:"warehouses"`
+	WarehouseClasses json.RawMessage `json:"warehouse_classes"`
+	Requests         []Request       `json:"requests"`
 }
 
 type Status string
@@ -88,6 +90,7 @@ type RequestView struct {
 	Request
 	Status    Status     `json:"status"`
 	Deficit   Quantities `json:"deficit"`
+	Available Quantities `json:"available,omitempty"`
 	Transfers []Transfer `json:"transfers,omitempty"`
 }
 
@@ -104,10 +107,11 @@ type WarehouseView struct {
 }
 
 type Snapshot struct {
-	Stock      Quantities               `json:"stock"`
-	FreeStock  Quantities               `json:"free_stock"`
-	Requests   []RequestView            `json:"requests"`
-	Warehouses map[string]WarehouseView `json:"warehouses,omitempty"`
+	Stock            Quantities               `json:"stock"`
+	FreeStock        Quantities               `json:"free_stock"`
+	Requests         []RequestView            `json:"requests"`
+	Warehouses       map[string]WarehouseView `json:"warehouses,omitempty"`
+	TransfersEnabled bool                     `json:"transfers_enabled,omitempty"`
 }
 
 type ExportRequest struct {
@@ -136,10 +140,13 @@ var (
 
 // Session owns one working dataset. Callers must serialize mutations.
 type Session struct {
-	stock      Quantities
-	warehouses Warehouses
-	locations  []string
-	requests   []RequestView
+	stock            Quantities
+	warehouses       Warehouses
+	locations        []string
+	links            map[string][]warehouseLink
+	requests         []RequestView
+	transfersEnabled bool
+	localStatuses    []Status
 }
 
 func Load(raw []byte) (*Session, error) {
@@ -151,12 +158,16 @@ func Load(raw []byte) (*Session, error) {
 	if err != nil {
 		return nil, locateImportError(raw, err)
 	}
+	links, err := validateWarehouseClasses(data)
+	if err != nil {
+		return nil, locateImportError(raw, err)
+	}
 	if err := validateRequests(data, totals); err != nil {
 		return nil, locateImportError(raw, err)
 	}
 	slices.SortFunc(data.Requests, compareRequests)
 	session := &Session{
-		stock: totals, warehouses: warehouses, locations: sortedCodes(warehouses),
+		stock: totals, warehouses: warehouses, locations: sortedCodes(warehouses), links: links,
 		requests: make([]RequestView, 0, len(data.Requests)),
 	}
 	for _, request := range data.Requests {
@@ -313,7 +324,7 @@ func validateRequests(data input, totals Quantities) error {
 			return atPath(fmt.Errorf("Номер заявки %q встречается несколько раз.", request.ID), "requests", index, "id")
 		}
 		ids[request.ID] = true
-		if request.Priority < 1 || request.Priority > 3 {
+		if request.Priority < 1 || request.Priority > lowestPriority {
 			return atPath(fmt.Errorf("У заявки %q приоритет в поле «priority» должен быть 1, 2 или 3.", request.ID), "requests", index, "priority")
 		}
 		if len(request.Items) == 0 || len(request.Items) > maxItems {
@@ -410,15 +421,32 @@ func (s *Session) freeStock() availability {
 
 func (s *Session) allocate() []string {
 	free := s.freeStock()
+	waiting := s.waitingByWarehouse()
 	reserved := []string{}
-	for index := range s.requests {
+	for index := 0; index < len(s.requests); {
 		request := &s.requests[index]
+		index++
 		if request.Status != Waiting || !fits(request.Items, free.total) {
 			continue
 		}
-		request.Transfers = free.reserve(request.Request, s.locations)
+		if !s.transfersEnabled && !fits(request.Items, free.warehouses[request.Warehouse]) {
+			continue
+		}
+		var supplies []warehouseSupply
+		if s.transfersEnabled {
+			available, linkedSupplies := s.warehouseAvailability(request.Request, free, waiting)
+			if !fits(request.Items, available) {
+				continue
+			}
+			supplies = linkedSupplies
+		}
+		request.Transfers = free.reserve(request.Request, supplies)
 		request.Status = Reserved
 		reserved = append(reserved, request.ID)
+		if len(request.Transfers) != 0 {
+			// A displaced local order can free surplus for an earlier request.
+			index = 0
+		}
 	}
 	return reserved
 }
@@ -440,9 +468,9 @@ func subtract(free, items Quantities) {
 	}
 }
 
-// reserve draws from the destination first. The caller has already checked
-// that the complete request fits across all warehouses.
-func (free availability) reserve(request Request, locations []string) []Transfer {
+// reserve draws from the destination first, then from the eligible supplies.
+// The caller has already checked that the complete request fits.
+func (free availability) reserve(request Request, supplies []warehouseSupply) []Transfer {
 	var transfers []Transfer
 	local := free.warehouses[request.Warehouse]
 	for _, code := range sortedCodes(request.Items) {
@@ -452,22 +480,18 @@ func (free availability) reserve(request Request, locations []string) []Transfer
 			local[code] -= own
 		}
 		remaining := needed - own
-		for _, location := range locations {
+		for _, supply := range supplies {
 			if remaining == 0 {
 				break
 			}
-			if location == request.Warehouse {
-				continue
-			}
-			stock := free.warehouses[location]
-			quantity := min(remaining, stock[code])
+			quantity := min(remaining, supply.available[code])
 			if quantity == 0 {
 				continue
 			}
-			stock[code] -= quantity
+			free.warehouses[supply.warehouse][code] -= quantity
 			remaining -= quantity
 			transfers = append(transfers, Transfer{
-				From: location, To: request.Warehouse, Material: code, Quantity: quantity,
+				From: supply.warehouse, To: request.Warehouse, Material: code, Quantity: quantity,
 			})
 		}
 		free.total[code] -= needed
@@ -491,24 +515,67 @@ func (s *Session) Cancel(id string) (Cancellation, error) {
 	return Cancellation{}, ErrUnknownRequest
 }
 
+// RecalculateWithTransfers replaces the first, local-only allocation. Subsequent
+// cancellations use the transfer rules while preserving the other reserves.
+func (s *Session) RecalculateWithTransfers() {
+	if s.transfersEnabled || s.locations[0] == "" {
+		return
+	}
+	s.transfersEnabled = true
+	s.localStatuses = make([]Status, len(s.requests))
+	for index := range s.requests {
+		request := &s.requests[index]
+		s.localStatuses[index] = request.Status
+		if request.Status == Reserved {
+			request.Status = Waiting
+		}
+	}
+	s.allocate()
+}
+
+// RestoreLocalCalculation restores the allocation from before transfers and
+// applies any cancellations made while transfers were enabled.
+func (s *Session) RestoreLocalCalculation() {
+	if !s.transfersEnabled {
+		return
+	}
+	s.transfersEnabled = false
+	for index := range s.requests {
+		request := &s.requests[index]
+		if request.Status != Cancelled {
+			request.Status = s.localStatuses[index]
+		}
+		request.Transfers = nil
+	}
+	s.localStatuses = nil
+	s.allocate()
+}
+
 func (s *Session) Snapshot() Snapshot {
 	free := s.freeStock()
+	waiting := s.waitingByWarehouse()
+	multipleWarehouses := s.locations[0] != ""
 	requests := make([]RequestView, 0, len(s.requests))
 	for _, request := range s.requests {
 		request.Items = maps.Clone(request.Items)
 		request.Transfers = slices.Clone(request.Transfers)
 		request.Deficit = Quantities{}
 		if request.Status == Waiting {
+			available := free.total
+			if multipleWarehouses {
+				available, _ = s.warehouseAvailability(request.Request, free, waiting)
+				request.Available = available
+			}
 			for code, needed := range request.Items {
-				if short := needed - free.total[code]; short > 0 {
+				if short := needed - available[code]; short > 0 {
 					request.Deficit[code] = short
 				}
 			}
 		}
 		requests = append(requests, request)
 	}
-	snapshot := Snapshot{Stock: maps.Clone(s.stock), FreeStock: free.total, Requests: requests}
-	if s.locations[0] != "" {
+	snapshot := Snapshot{Stock: maps.Clone(s.stock), FreeStock: free.total, Requests: requests, TransfersEnabled: s.transfersEnabled}
+	if multipleWarehouses {
 		snapshot.Warehouses = make(map[string]WarehouseView, len(s.locations))
 		for _, name := range s.locations {
 			snapshot.Warehouses[name] = WarehouseView{

@@ -57,7 +57,7 @@ func TestCancellationPreservesOtherHolders(t *testing.T) {
 }
 
 func TestWarehouseShortageLeavesStockAvailableToLaterRequests(t *testing.T) {
-	s := loadTest(t, `{
+	s := loadWithTransfers(t, `{
 	  "warehouses": {"HOME": {"X": 1}, "NORTH": {"Y": 1}, "SOUTH": {"X": 1}},
 	  "requests": [
 	    {"id": "A", "priority": 1, "warehouse": "HOME", "items": {"X": 3, "Y": 1}},

@@ -2,7 +2,7 @@
 
 const byId = (id) => document.getElementById(id);
 const ui = Object.fromEntries([
-  "demo", "warehouse-demo", "demo-menu", "upload", "replace-upload", "file", "feedback", "import-error",
+  "demo", "warehouse-demo", "warehouse-classes-demo", "demo-menu", "upload", "replace-upload", "file", "feedback", "import-error",
   "intro", "navigation", "file-actions", "export", "data-source", "data-title", "data-description", "workspace",
   "file-drop-overlay",
   "queue-scroll", "requests", "stock", "stock-description", "detail-panel", "detail-title", "detail-context",
@@ -12,7 +12,7 @@ const ui = Object.fromEntries([
   "filter-material", "filter-warehouse-label", "filter-warehouse", "filter-count",
   "reset-filters", "queue-empty", "queue-empty-text", "empty-reset", "stock-location-label",
   "stock-location", "stock-search", "stock-scroll", "stock-empty",
-  "transfer-plan", "transfer-items", "open-palette", "palette-dialog",
+  "transfer-plan", "transfer-items", "recalculate", "open-palette", "palette-dialog",
   "palette-options",
   "import-error-message", "import-error-details", "import-error-position", "import-error-field", "import-error-path",
   "storage-warning",
@@ -122,7 +122,8 @@ async function run(action, errorTarget = ui.feedback) {
   if (busy) return;
   const previousFocus = document.activeElement;
   busy = true;
-  const controls = [ui.demo, ui["warehouse-demo"], ui.upload, ui["replace-upload"], ui.cancel];
+  const controls = [ui.demo, ui["warehouse-demo"], ui["warehouse-classes-demo"],
+    ui.upload, ui["replace-upload"], ui.cancel, ui.recalculate];
   for (const control of controls) control.disabled = true;
   ui["demo-menu"].dataset.busy = "true";
   if (errorTarget === ui["import-error"]) showImportError();
@@ -196,6 +197,12 @@ function render() {
   ui.upload.hidden = Boolean(state);
   ui.workspace.hidden = !state;
   ui.export.hidden = !state;
+  ui.recalculate.hidden = !state?.warehouses;
+  const transfersEnabled = Boolean(state?.transfers_enabled);
+  const calculationLabel = transfersEnabled ? "Вернуть расчёт без перевозок" : "Пересчитать с перевозками";
+  ui.recalculate.textContent = transfersEnabled ? "Вернуть расчёт" : "Пересчитать";
+  ui.recalculate.setAttribute("aria-label", calculationLabel);
+  ui.recalculate.title = calculationLabel;
   if (!state) return;
   const counts = { reserved: 0, waiting: 0, cancelled: 0 };
   for (const request of state.requests) counts[request.status] += 1;
@@ -325,14 +332,16 @@ function renderDetail() {
     ? "Заявка получит резерв, когда хватит всех позиций."
     : "Материалы освобождены, заявка снята с распределения.";
   ui["detail-available"].hidden = cancelled;
-  ui["detail-available"].textContent = reserved ? "В резерве" : (request.warehouse ? "Свободно всего" : "Свободно");
+  const available = request.available ?? state.free_stock;
+  const availabilityLabel = request.available ? "Доступно" : (request.warehouse ? "Свободно всего" : "Свободно");
+  ui["detail-available"].textContent = reserved ? "В резерве" : availabilityLabel;
   ui["detail-short-header"].hidden = !waiting;
   ui["cancel-panel"].hidden = !reserved;
 
   const rows = quantities(request.items).map(([code, needed]) => {
     const row = el("tr");
     row.append(el("td", code), el("td", needed));
-    if (!cancelled) row.append(el("td", reserved ? needed : number.format(state.free_stock[code])));
+    if (!cancelled) row.append(el("td", reserved ? needed : number.format(available[code])));
     if (waiting) {
       const shortage = Object.hasOwn(request.deficit, code) ? request.deficit[code] : 0;
       row.append(el("td", shortage > 0 ? number.format(shortage) : "—", shortage > 0 ? "deficit" : "quiet"));
@@ -464,6 +473,13 @@ function loadExample(path, name) {
 
 ui.demo.addEventListener("click", () => loadExample("demo", "Пример · Один склад"));
 ui["warehouse-demo"].addEventListener("click", () => loadExample("demo-warehouses", "Пример · Три склада"));
+ui["warehouse-classes-demo"].addEventListener("click", () => loadExample("demo-warehouse-classes", "Пример · Связи складов"));
+ui.recalculate.addEventListener("click", () => run(async () => {
+  const restore = Boolean(state?.transfers_enabled);
+  state = await api(restore ? "restore-local" : "recalculate", { method: "POST" });
+  render();
+  notify(ui.feedback, restore ? "Восстановлен расчёт без перевозок." : "Пересчёт с перевозками выполнен.");
+}));
 document.addEventListener("click", (event) => {
   if (!ui["demo-menu"].contains(event.target)) ui["demo-menu"].open = false;
 });

@@ -18,7 +18,7 @@ import (
 	"example.com/material-reserve/internal/reserve"
 )
 
-//go:embed web demo.json examples/demo-warehouses.json
+//go:embed web demo.json examples/demo-warehouses.json examples/demo-warehouse-classes.json
 var assets embed.FS
 
 const maxImportBytes = 8 << 20
@@ -40,6 +40,9 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("POST /api/import", app.importFile)
 	mux.HandleFunc("POST /api/demo", app.loadDemo)
 	mux.HandleFunc("POST /api/demo-warehouses", app.loadDemo)
+	mux.HandleFunc("POST /api/demo-warehouse-classes", app.loadDemo)
+	mux.HandleFunc("POST /api/recalculate", app.changeCalculation)
+	mux.HandleFunc("POST /api/restore-local", app.changeCalculation)
 	mux.HandleFunc("POST /api/cancel", app.cancel)
 	mux.HandleFunc("GET /api/export", app.export)
 	return mux
@@ -87,8 +90,11 @@ func (app *application) importFile(w http.ResponseWriter, r *http.Request) {
 
 func (app *application) loadDemo(w http.ResponseWriter, r *http.Request) {
 	fixture := "demo.json"
-	if r.URL.Path == "/api/demo-warehouses" {
+	switch r.URL.Path {
+	case "/api/demo-warehouses":
 		fixture = "examples/demo-warehouses.json"
+	case "/api/demo-warehouse-classes":
+		fixture = "examples/demo-warehouse-classes.json"
 	}
 	data, err := assets.ReadFile(fixture)
 	if err != nil {
@@ -119,6 +125,21 @@ func (app *application) replace(w http.ResponseWriter, data []byte, name string)
 	defer app.mu.Unlock()
 	app.session = next
 	app.sourceName = name
+	writeJSON(w, http.StatusOK, app.session.Snapshot())
+}
+
+func (app *application) changeCalculation(w http.ResponseWriter, r *http.Request) {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if app.session == nil {
+		writeError(w, http.StatusConflict, "Сначала загрузите набор.")
+		return
+	}
+	if r.URL.Path == "/api/restore-local" {
+		app.session.RestoreLocalCalculation()
+	} else {
+		app.session.RecalculateWithTransfers()
+	}
 	writeJSON(w, http.StatusOK, app.session.Snapshot())
 }
 

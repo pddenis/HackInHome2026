@@ -269,7 +269,7 @@ func integerToken(token json.Token, bits int) bool {
 func (value sourceValue) matchesUnknownField(name string) bool {
 	path := value.path
 	if len(path) == 1 && path[0] == name {
-		return !foldedMember(name, "stock", "warehouses", "requests")
+		return !foldedMember(name, "stock", "warehouses", "requests", warehouseClassesField)
 	}
 	return len(path) == 3 && path[2] == name && path.in("requests") &&
 		!foldedMember(name, "id", "priority", "items", "warehouse")
