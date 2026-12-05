@@ -24,9 +24,6 @@
   </aside>
 
   <main id="main" class="main">
-    <div id="file-drop-overlay" class="file-drop-overlay" aria-hidden="true" hidden>
-      <span>Перетащите сюда JSON-файл</span>
-    </div>
     <header id="intro" class="page-head">
       <h1>Монтажные заявки</h1>
       <p>Проверьте, хватит ли материалов для выезда бригад.</p>
@@ -88,7 +85,7 @@
             <h2 id="queue-title">Очередь заявок</h2>
             <p id="filter-count" class="filter-count" role="status"></p>
           </header>
-          <div id="queue-filters" class="panel-filters queue-filters" role="group" aria-label="Фильтры заявок">
+          <div class="panel-filters queue-filters" role="group" aria-label="Фильтры заявок">
             <label>
               <span>Номер заявки</span>
               <input id="request-search" type="search" placeholder="Например, R102" autocomplete="off">
@@ -178,6 +175,10 @@
       </div>
     </div>
   </main>
+
+  <div id="file-drop-overlay" class="file-drop-overlay" aria-hidden="true">
+    <span>Перетащите сюда JSON-файл</span>
+  </div>
 
   <dialog id="palette-dialog" aria-labelledby="palette-title" aria-describedby="palette-description">
     <h2 id="palette-title">Цветовая палитра</h2>

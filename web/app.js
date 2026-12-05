@@ -4,7 +4,7 @@ const byId = (id) => document.getElementById(id);
 const ui = Object.fromEntries([
   "demo", "warehouse-demo", "demo-menu", "upload", "replace-upload", "file", "feedback", "import-error",
   "intro", "navigation", "file-actions", "export", "data-source", "data-title", "data-description", "workspace",
-  "main", "file-drop-overlay", "queue-filters",
+  "file-drop-overlay",
   "queue-scroll", "requests", "stock", "stock-description", "detail-panel", "detail-title", "detail-context",
   "detail-status", "detail-note", "detail-available",
   "detail-short-header", "detail-items", "cancel-panel", "cancel", "confirmation",
@@ -394,26 +394,19 @@ ui.file.addEventListener("change", () => {
 
 const intake = ui["data-source"];
 const dropOverlay = ui["file-drop-overlay"];
-const wideDropArea = matchMedia("(min-width: 1025px) and (hover: hover) and (pointer: fine)");
+const wideDropArea = matchMedia("(hover: hover) and (pointer: fine)");
 const isFileDrag = (event) => event.dataTransfer?.types.includes("Files");
 
 function findDropTarget(event) {
-  if (busy) return null;
+  if (busy || ui.confirmation.open || ui["palette-dialog"].open) return null;
   if (!wideDropArea.matches) return intake.contains(event.target) ? intake : null;
-  if (!ui.main.contains(event.target)) return null;
-
-  const boundary = ui.workspace.hidden ? intake : ui["queue-filters"];
-  const bottom = boundary.getBoundingClientRect().bottom;
-  if (event.clientY >= bottom) return null;
-
-  const height = bottom - ui.main.getBoundingClientRect().top + "px";
-  if (dropOverlay.style.height !== height) dropOverlay.style.height = height;
-  return dropOverlay;
+  const { left, right, top, bottom } = dropOverlay.getBoundingClientRect();
+  const { clientX: x, clientY: y } = event;
+  return x >= left && x < right && y >= top && y < bottom ? dropOverlay : null;
 }
 
 function showDropTarget(target) {
-  const overlayVisible = target === dropOverlay;
-  if (dropOverlay.hidden === overlayVisible) dropOverlay.hidden = !overlayVisible;
+  dropOverlay.classList.toggle("is-active", target === dropOverlay);
   intake.classList.toggle("dragging-file", target === intake);
 }
 
@@ -445,18 +438,20 @@ document.addEventListener("visibilitychange", clearFileDrag);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") clearFileDrag();
 });
-document.addEventListener("drop", (event) => {
+document.addEventListener("drop", async (event) => {
   if (!isFileDrag(event)) return;
   event.preventDefault();
   const target = findDropTarget(event);
   clearFileDrag();
   if (!target) return;
   const { files } = event.dataTransfer;
+  if (!files.length) return;
   if (files.length > 1) {
     showImportError(new Error("Перетащите один JSON-файл за раз."));
-  } else if (files.length === 1) {
-    importFile(files[0]);
+  } else {
+    await importFile(files[0]);
   }
+  if (target === dropOverlay) intake.scrollIntoView({ block: "nearest" });
 });
 
 function loadExample(path, name) {
