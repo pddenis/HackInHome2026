@@ -11,8 +11,9 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
-	"sync"
+	"path/filepath"
 	"time"
 
 	"example.com/material-reserve/internal/reserve"
@@ -21,14 +22,6 @@ import (
 //go:embed web demo.json examples/demo-warehouses.json examples/demo-warehouse-classes.json
 var assets embed.FS
 
-const maxImportBytes = 8 << 20
-
-type application struct {
-	mu         sync.Mutex
-	session    *reserve.Session
-	sourceName string
-}
-
 func (app *application) routes() http.Handler {
 	web, err := fs.Sub(assets, "web")
 	if err != nil {
@@ -36,20 +29,28 @@ func (app *application) routes() http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServer(http.FS(web)))
-	mux.HandleFunc("GET /api/state", app.state)
-	mux.HandleFunc("POST /api/import", app.importFile)
-	mux.HandleFunc("POST /api/demo", app.loadDemo)
-	mux.HandleFunc("POST /api/demo-warehouses", app.loadDemo)
-	mux.HandleFunc("POST /api/demo-warehouse-classes", app.loadDemo)
-	mux.HandleFunc("POST /api/recalculate", app.changeCalculation)
-	mux.HandleFunc("POST /api/restore-local", app.changeCalculation)
-	mux.HandleFunc("POST /api/cancel", app.cancel)
-	mux.HandleFunc("GET /api/export", app.export)
+	mux.HandleFunc("GET /api/state", app.scoped((*workspace).state))
+	mux.HandleFunc("POST /api/import", app.scoped((*workspace).importFile))
+	mux.HandleFunc("POST /api/demo", app.scoped((*workspace).loadDemo))
+	mux.HandleFunc("POST /api/demo-warehouses", app.scoped((*workspace).loadDemo))
+	mux.HandleFunc("POST /api/demo-warehouse-classes", app.scoped((*workspace).loadDemo))
+	mux.HandleFunc("POST /api/recalculate", app.scoped((*workspace).changeCalculation))
+	mux.HandleFunc("POST /api/restore-local", app.scoped((*workspace).changeCalculation))
+	mux.HandleFunc("POST /api/cancel", app.scoped((*workspace).cancel))
+	mux.HandleFunc("POST /api/rebalance", app.scoped((*workspace).rebalance))
+	mux.HandleFunc("GET /api/export", app.scoped((*workspace).export))
 	return mux
 }
 
 func main() {
-	app := &application{}
+	config, err := os.UserConfigDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	app := &application{storageDir: filepath.Join(config, "HackInHome2026", "workspaces")}
+	if err := os.MkdirAll(app.storageDir, 0700); err != nil {
+		log.Fatal(err)
+	}
 	server := &http.Server{
 		Addr:              "127.0.0.1:8080",
 		Handler:           app.routes(),
@@ -61,25 +62,22 @@ func main() {
 	log.Fatal(server.ListenAndServe())
 }
 
-func (app *application) state(w http.ResponseWriter, _ *http.Request) {
+func (app *workspace) state(w http.ResponseWriter, _ *http.Request) {
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	if app.session == nil {
 		writeJSON(w, http.StatusOK, nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, struct {
-		reserve.Snapshot
-		SourceName string `json:"source_name,omitempty"`
-	}{Snapshot: app.session.Snapshot(), SourceName: app.sourceName})
+	writeJSON(w, http.StatusOK, app.snapshot())
 }
 
-func (app *application) importFile(w http.ResponseWriter, r *http.Request) {
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxImportBytes))
+func (app *workspace) importFile(w http.ResponseWriter, r *http.Request) {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, reserve.MaxDocumentBytes))
 	if err != nil {
 		var overflow *http.MaxBytesError
 		if errors.As(err, &overflow) {
-			writeError(w, http.StatusRequestEntityTooLarge, "Размер файла превышает 8 МБ.")
+			writeError(w, http.StatusRequestEntityTooLarge, "Размер файла превышает 32 МБ.")
 			return
 		}
 		writeError(w, http.StatusBadRequest, "Не удалось прочитать файл.")
@@ -88,7 +86,7 @@ func (app *application) importFile(w http.ResponseWriter, r *http.Request) {
 	app.replace(w, data, sourceName(r, ""))
 }
 
-func (app *application) loadDemo(w http.ResponseWriter, r *http.Request) {
+func (app *workspace) loadDemo(w http.ResponseWriter, r *http.Request) {
 	fixture := "demo.json"
 	switch r.URL.Path {
 	case "/api/demo-warehouses":
@@ -112,10 +110,14 @@ func sourceName(request *http.Request, fallback string) string {
 	return name
 }
 
-func (app *application) replace(w http.ResponseWriter, data []byte, name string) {
-	next, err := reserve.Load(data)
+func (app *workspace) replace(w http.ResponseWriter, data []byte, name string) {
+	next, err := reserve.LoadDocument(data)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, struct {
+		status := http.StatusBadRequest
+		if errors.Is(err, reserve.ErrInputTooLarge) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		writeJSON(w, status, struct {
 			Error    string                  `json:"error"`
 			Location *reserve.ImportLocation `json:"location,omitempty"`
 		}{Error: err.Error(), Location: reserve.ImportErrorLocation(err)})
@@ -123,31 +125,41 @@ func (app *application) replace(w http.ResponseWriter, data []byte, name string)
 	}
 	app.mu.Lock()
 	defer app.mu.Unlock()
-	app.session = next
-	app.sourceName = name
-	writeJSON(w, http.StatusOK, app.session.Snapshot())
+	if err := app.save(next, name); err != nil {
+		writeError(w, http.StatusInternalServerError, "Не удалось сохранить рабочий набор.")
+		return
+	}
+	writeJSON(w, http.StatusOK, app.snapshot())
 }
 
-func (app *application) changeCalculation(w http.ResponseWriter, r *http.Request) {
+func (app *workspace) changeCalculation(w http.ResponseWriter, r *http.Request) {
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	if app.session == nil {
 		writeError(w, http.StatusConflict, "Сначала загрузите набор.")
 		return
 	}
-	if r.URL.Path == "/api/restore-local" {
-		app.session.RestoreLocalCalculation()
-	} else {
-		app.session.RecalculateWithTransfers()
+	if !app.acceptsRevision(w, r) {
+		return
 	}
-	writeJSON(w, http.StatusOK, app.session.Snapshot())
+	next := app.session.Clone()
+	if r.URL.Path == "/api/restore-local" {
+		next.RestoreLocalCalculation()
+	} else {
+		next.RecalculateWithTransfers()
+	}
+	if err := app.save(next, app.sourceName); err != nil {
+		writeError(w, http.StatusInternalServerError, "Не удалось сохранить расчёт.")
+		return
+	}
+	writeJSON(w, http.StatusOK, app.snapshot())
 }
 
-func (app *application) cancel(w http.ResponseWriter, r *http.Request) {
+func (app *workspace) cancel(w http.ResponseWriter, r *http.Request) {
 	var command struct {
 		ID string `json:"id"`
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxImportBytes))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, reserve.MaxInputBytes))
 	if err := decoder.Decode(&command); err != nil || command.ID == "" {
 		writeError(w, http.StatusBadRequest, "Укажите номер заявки.")
 		return
@@ -162,29 +174,70 @@ func (app *application) cancel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "Сначала загрузите набор.")
 		return
 	}
-	result, err := app.session.Cancel(command.ID)
+	if !app.acceptsRevision(w, r) {
+		return
+	}
+	next := app.session.Clone()
+	result, err := next.Cancel(command.ID)
 	switch {
 	case errors.Is(err, reserve.ErrUnknownRequest):
 		writeError(w, http.StatusNotFound, err.Error())
 	case err != nil:
 		writeError(w, http.StatusConflict, err.Error())
 	default:
+		if err := app.save(next, app.sourceName); err != nil {
+			writeError(w, http.StatusInternalServerError, "Не удалось сохранить отмену резерва.")
+			return
+		}
 		writeJSON(w, http.StatusOK, struct {
-			State  reserve.Snapshot     `json:"state"`
+			State  workspaceState       `json:"state"`
 			Change reserve.Cancellation `json:"change"`
-		}{app.session.Snapshot(), result})
+		}{app.snapshot(), result})
 	}
 }
 
-func (app *application) export(w http.ResponseWriter, _ *http.Request) {
+func (app *workspace) export(w http.ResponseWriter, r *http.Request) {
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	if app.session == nil {
 		writeError(w, http.StatusConflict, "Сначала загрузите набор.")
 		return
 	}
+	if !app.acceptsRevision(w, r) {
+		return
+	}
 	w.Header().Set("Content-Disposition", `attachment; filename="reserve-result.json"`)
+	if r.URL.Query().Get("session") == "1" {
+		writeJSON(w, http.StatusOK, app.session.ResumableExport())
+		return
+	}
 	writeJSON(w, http.StatusOK, app.session.Export())
+}
+
+func (app *workspace) rebalance(w http.ResponseWriter, r *http.Request) {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if app.session == nil {
+		writeError(w, http.StatusConflict, "Сначала загрузите набор.")
+		return
+	}
+	if !app.acceptsRevision(w, r) {
+		return
+	}
+	next := app.session.Clone()
+	change, err := next.ApplyRebalance()
+	if err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err := app.save(next, app.sourceName); err != nil {
+		writeError(w, http.StatusInternalServerError, "Не удалось сохранить перераспределение.")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		State  workspaceState           `json:"state"`
+		Change *reserve.RebalanceChange `json:"change"`
+	}{app.snapshot(), change})
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {

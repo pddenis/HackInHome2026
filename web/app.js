@@ -2,17 +2,19 @@
 
 const byId = (id) => document.getElementById(id);
 const ui = Object.fromEntries([
-  "demo", "warehouse-demo", "warehouse-classes-demo", "demo-menu", "upload", "replace-upload", "file", "feedback", "import-error",
+  "upload", "replace-upload", "file", "feedback", "import-error",
   "intro", "navigation", "file-actions", "export", "data-source", "data-title", "data-description", "workspace",
   "file-drop-overlay",
   "queue-scroll", "requests", "stock", "stock-description", "detail-panel", "detail-title", "detail-context",
   "detail-status", "detail-note", "detail-available",
+  "deficit-reasons", "deficit-reason-list",
   "detail-short-header", "detail-items", "cancel-panel", "cancel", "confirmation",
+  "rebalance-confirmation", "rebalance-gained", "rebalance-lost",
   "confirm-description", "confirm-transfers", "status-filters", "request-search",
   "filter-material", "filter-warehouse-label", "filter-warehouse", "filter-count",
   "reset-filters", "queue-empty", "queue-empty-text", "empty-reset", "stock-location-label",
   "stock-location", "stock-search", "stock-scroll", "stock-empty",
-  "transfer-plan", "transfer-items", "recalculate", "open-palette", "palette-dialog",
+  "transfer-plan", "transfer-items", "recalculate", "open-settings", "settings-dialog",
   "palette-options",
   "import-error-message", "import-error-details", "import-error-position", "import-error-field", "import-error-path",
   "storage-warning",
@@ -58,12 +60,12 @@ for (const choice of paletteOptions) {
     }
   });
 }
-ui["open-palette"].addEventListener("click", () => {
-  ui["palette-dialog"].showModal();
+ui["open-settings"].addEventListener("click", () => {
+  ui["settings-dialog"].showModal();
   paletteOptions.find((choice) => choice.checked)?.focus({ preventScroll: true });
 });
-ui["palette-dialog"].addEventListener("close", () => {
-  ui["open-palette"].focus({ preventScroll: true });
+ui["settings-dialog"].addEventListener("close", () => {
+  ui["open-settings"].focus({ preventScroll: true });
 });
 restorePalette();
 
@@ -105,9 +107,13 @@ function showImportError(error) {
 }
 
 async function api(path, options) {
+  api.workspaceID ??= openWorkspace();
+  const workspace = await api.workspaceID;
+  const headers = { ...options?.headers, "X-Workspace-ID": workspace };
+  if (state?.revision) headers["X-Dataset-Revision"] = state.revision;
   let response;
   try {
-    response = await fetch("/api/" + path, options);
+    response = await fetch("/api/" + path, { ...options, headers });
   } catch {
     throw new Error("Сервер недоступен. Проверьте, что приложение запущено.");
   }
@@ -115,17 +121,45 @@ async function api(path, options) {
   if (!response.ok) {
     throw Object.assign(new Error(payload.error || "Действие не выполнено."), { location: payload.location });
   }
+  const latest = payload?.state ?? payload;
+  if (latest?.revision) {
+    const query = new URLSearchParams({ session: "1", workspace, revision: latest.revision });
+    ui.export.href = "/api/export?" + query;
+  }
   return payload;
+}
+
+async function openWorkspace() {
+  const key = "material-reserve.workspace";
+  let id;
+  try { id = sessionStorage.getItem(key); } catch {}
+  id ||= crypto.randomUUID();
+  if (!(await claimWorkspace(id))) {
+    // A duplicated tab can inherit sessionStorage from its opener.
+    id = crypto.randomUUID();
+    await claimWorkspace(id);
+  }
+  try { sessionStorage.setItem(key, id); } catch {}
+  return id;
+}
+
+function claimWorkspace(id) {
+  if (!navigator.locks) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    navigator.locks.request("material-reserve.workspace." + id, { ifAvailable: true }, (lock) => {
+      resolve(Boolean(lock));
+      // The browser releases the lock when this page closes.
+      if (lock) return new Promise(() => {});
+    }).catch(() => resolve(true));
+  });
 }
 
 async function run(action, errorTarget = ui.feedback) {
   if (busy) return;
   const previousFocus = document.activeElement;
   busy = true;
-  const controls = [ui.demo, ui["warehouse-demo"], ui["warehouse-classes-demo"],
-    ui.upload, ui["replace-upload"], ui.cancel, ui.recalculate];
+  const controls = [ui.upload, ui["replace-upload"], ui.cancel, ui.recalculate];
   for (const control of controls) control.disabled = true;
-  ui["demo-menu"].dataset.busy = "true";
   if (errorTarget === ui["import-error"]) showImportError();
   try {
     await action();
@@ -135,7 +169,6 @@ async function run(action, errorTarget = ui.feedback) {
   } finally {
     busy = false;
     for (const control of controls) control.disabled = false;
-    ui["demo-menu"].dataset.busy = "false";
     if (document.activeElement === document.body && previousFocus?.isConnected) {
       if (previousFocus === ui.upload && ui.upload.hidden) ui["data-source"].focus({ preventScroll: true });
       else if (!previousFocus.closest("[hidden]")) previousFocus.focus();
@@ -349,6 +382,19 @@ function renderDetail() {
     return row;
   });
   ui["detail-items"].replaceChildren(...rows);
+  const reasonLabels = {
+    missing: "отсутствуют в остатках",
+    reserved: "в действующих резервах",
+    unreachable: state.transfers_enabled ? "на складах без разрешённой перевозки" : "на других складах",
+    protected: "нужны заявкам склада-донора",
+  };
+  const reasons = Object.entries(request.deficit_reasons ?? {}).map(([code, details]) => {
+    const text = Object.entries(details).map(([type, count]) => number.format(count) + " " + reasonLabels[type]);
+    return el("li", code + " — " + text.join(", "));
+  });
+  ui["deficit-reason-list"].replaceChildren(...reasons);
+  ui["deficit-reasons"].hidden = reasons.length === 0;
+  ui["deficit-reasons"].open = false;
 
   const transfers = request.transfers ?? [];
   ui["transfer-plan"].hidden = transfers.length === 0;
@@ -407,7 +453,7 @@ const wideDropArea = matchMedia("(hover: hover) and (pointer: fine)");
 const isFileDrag = (event) => event.dataTransfer?.types.includes("Files");
 
 function findDropTarget(event) {
-  if (busy || ui.confirmation.open || ui["palette-dialog"].open) return null;
+  if (busy || ui.confirmation.open || ui["rebalance-confirmation"].open || ui["settings-dialog"].open) return null;
   if (!wideDropArea.matches) return intake.contains(event.target) ? intake : null;
   const { left, right, top, bottom } = dropOverlay.getBoundingClientRect();
   const { clientX: x, clientY: y } = event;
@@ -463,32 +509,12 @@ document.addEventListener("drop", async (event) => {
   if (target === dropOverlay) intake.scrollIntoView({ block: "nearest" });
 });
 
-function loadExample(path, name) {
-  ui["demo-menu"].open = false;
-  ui["demo-menu"].querySelector("summary").focus();
-  return run(async () => {
-    showDataset(await api(path, { method: "POST", headers: { "X-Source-Name": encodeURIComponent(name) } }), name);
-  }, ui["import-error"]);
-}
-
-ui.demo.addEventListener("click", () => loadExample("demo", "Пример · Один склад"));
-ui["warehouse-demo"].addEventListener("click", () => loadExample("demo-warehouses", "Пример · Три склада"));
-ui["warehouse-classes-demo"].addEventListener("click", () => loadExample("demo-warehouse-classes", "Пример · Связи складов"));
 ui.recalculate.addEventListener("click", () => run(async () => {
   const restore = Boolean(state?.transfers_enabled);
   state = await api(restore ? "restore-local" : "recalculate", { method: "POST" });
   render();
   notify(ui.feedback, restore ? "Восстановлен расчёт без перевозок." : "Пересчёт с перевозками выполнен.");
 }));
-document.addEventListener("click", (event) => {
-  if (!ui["demo-menu"].contains(event.target)) ui["demo-menu"].open = false;
-});
-ui["demo-menu"].addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && ui["demo-menu"].open) {
-    ui["demo-menu"].open = false;
-    ui["demo-menu"].querySelector("summary").focus();
-  }
-});
 
 let cancellationId = null;
 ui.cancel.addEventListener("click", () => {
@@ -521,6 +547,24 @@ ui.confirmation.addEventListener("close", () => {
     notify(ui.feedback, message);
     const selected = ui.requests.querySelector('button[aria-pressed="true"]');
     (selected ?? ui["request-search"]).focus();
+    if (change.proposal) {
+      const { gained, lost } = change.proposal;
+      ui["rebalance-gained"].textContent = "Получат резерв " + gained.join(", ") + ".";
+      ui["rebalance-lost"].hidden = lost.length === 0;
+      ui["rebalance-lost"].textContent = "Лишатся резерва " + lost.join(", ") + ".";
+      ui["rebalance-confirmation"].returnValue = "";
+      ui["rebalance-confirmation"].showModal();
+    }
+  });
+});
+
+ui["rebalance-confirmation"].addEventListener("close", () => {
+  if (ui["rebalance-confirmation"].returnValue !== "apply") return;
+  run(async () => {
+    const { state: updated, change } = await api("rebalance", { method: "POST" });
+    state = updated;
+    render();
+    notify(ui.feedback, "Резервы перераспределены. Получили резерв " + change.gained.join(", ") + ".");
   });
 });
 

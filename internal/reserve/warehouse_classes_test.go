@@ -103,6 +103,7 @@ func TestWarehouseClassesUseDirectFallbackAndSkipPartialReserves(t *testing.T) {
 	s := loadWithTransfers(t, `{
 		"warehouses": {"A": {"X": 1, "Y": 1}, "B": {"X": 3}, "C": {"Z": 2}, "D": {"W": 3}},
 		"warehouse_classes": {"A": {"B": 1}, "B": {"C": 1}},
+		"allow_unclassified_transfers": true,
 		"requests": [
 			{"id": "R1", "priority": 1, "warehouse": "A", "items": {"X": 5, "Y": 1}},
 			{"id": "R2", "priority": 1, "warehouse": "A", "items": {"Z": 1}},
@@ -138,6 +139,7 @@ func TestWarehouseClassesUseFallbackOnlyForUncoveredDemand(t *testing.T) {
 			"AAA": {"X": 10, "Y": 10}, "UNUSED": {"X": 4}
 		},
 		"warehouse_classes": {"MAIN": {"NEAR": 1, "MID": 2}},
+		"allow_unclassified_transfers": true,
 		"requests": [
 			{"id": "R1", "priority": 1, "warehouse": "MAIN", "items": {"X": 6, "Y": 1}},
 			{"id": "R2", "priority": 3, "warehouse": "AAA", "items": {"X": 9}}
@@ -157,9 +159,10 @@ func TestWarehouseClassesUseFallbackOnlyForUncoveredDemand(t *testing.T) {
 	}
 }
 
-func TestWarehouseClassesOmittedFieldUsesSurplusOnly(t *testing.T) {
+func TestWarehouseClassesFallbackUsesSurplusOnly(t *testing.T) {
 	s := loadWithTransfers(t, `{
 		"warehouses": {"A": {}, "B": {"X": 3}},
+		"allow_unclassified_transfers": true,
 		"requests": [
 			{"id": "R1", "priority": 1, "warehouse": "A", "items": {"X": 2}},
 			{"id": "R2", "priority": 3, "warehouse": "B", "items": {"X": 2}}

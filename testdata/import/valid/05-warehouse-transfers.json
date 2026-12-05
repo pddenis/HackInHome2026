@@ -1,4 +1,5 @@
 {
+  "allow_unclassified_transfers": true,
   "warehouses": {
     "MAIN": {
       "CORD": 1,

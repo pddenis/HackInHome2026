@@ -20,7 +20,6 @@
   --rail-muted: color-mix(in srgb, var(--rail), var(--on-rail) 80%);
   --rail-hover: color-mix(in srgb, var(--rail), var(--on-rail) 12%);
   --shadow: 0 2px 6px color-mix(in srgb, var(--rail) 7%, transparent);
-  --shadow-popup: 0 9px 22px color-mix(in srgb, var(--rail) 16%, transparent);
   --shadow-dialog: 0 18px 48px color-mix(in srgb, var(--rail) 30%, transparent);
   --radius: 14px;
   --rail-width: 176px;
@@ -205,14 +204,7 @@ a { color: var(--accent); }
 @media (min-width: 1025px) and (hover: hover) and (pointer: fine) {
   .drop-hint { display: block; }
 }
-.examples { position: relative; }
-.examples > summary { list-style: none; }
-.examples > summary::-webkit-details-marker { display: none; }
 .chevron { width: 7px; height: 7px; border-bottom: 1.5px solid currentColor; border-right: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); }
-.examples[open] .chevron { transform: translateY(2px) rotate(225deg); }
-.examples-options { position: absolute; z-index: 5; top: calc(100% + 6px); right: 0; display: grid; gap: 6px; min-width: 148px; padding: 6px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow-popup); }
-.examples-options button { display: block; width: 100%; color: var(--ink); background: transparent; border: 0; min-height: var(--control-height); padding: 8px 10px; text-align: left; border-radius: 6px; white-space: nowrap; }
-.examples-options button:hover { background: var(--accent-tint); }
 
 .button {
   min-height: var(--control-height);
@@ -238,18 +230,20 @@ a { color: var(--accent); }
 .rail-actions { display: grid; justify-items: center; gap: 8px; }
 .rail .recalculate-button { padding-inline: 10px; color: var(--accent-hover); background: var(--accent-tint); }
 .rail .recalculate-button:hover:not(:disabled) { background: var(--surface); }
-.rail .palette-button {
+.rail .settings-button {
+  inline-size: var(--control-height);
+  padding: 0;
   color: var(--on-rail);
   border-color: color-mix(in srgb, var(--on-rail), transparent 62%);
   background: transparent;
 }
-.rail .palette-button:hover { background: var(--rail-hover); }
+.rail .settings-button:hover { background: var(--rail-hover); }
 .rail-actions .button:focus-visible { outline-color: var(--on-rail); }
 .danger { background: var(--surface); color: var(--negative); border-color: var(--negative-line); }
 .danger:hover { background: var(--negative-tint); }
 .danger.filled { background: var(--negative); color: var(--on-accent); border-color: var(--negative); }
 .danger.filled:hover { background: var(--negative-hover); }
-button:disabled, details[data-busy="true"] summary { opacity: .58; cursor: default; }
+button:disabled { opacity: .58; cursor: default; }
 .notice { padding: 10px 12px; border: 1px solid; border-radius: 9px; font-size: .925rem; overflow-wrap: anywhere; }
 .notice.error { margin-top: 12px; background: var(--negative-tint); border-color: var(--negative-line); color: var(--negative); }
 .notice.error p { color: inherit; }
@@ -372,12 +366,16 @@ td { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .detail-note { margin: 0 14px 12px; padding: 7px 9px; border-radius: 7px; background: var(--warning-tint); color: var(--warning); font-size: .875rem; }
 .detail-note.cancelled-note { background: var(--neutral-tint); color: var(--muted); }
 #transfer-title { padding: 11px 14px; border-top: 1px solid var(--line); }
+.deficit-reasons { padding: 0 14px; border-top: 1px solid var(--line); color: var(--muted); }
+.deficit-reasons summary { padding-block: 14px; font-weight: 650; }
+.deficit-reasons ul { margin: 0 0 14px; padding-inline-start: 20px; overflow-wrap: anywhere; }
 dialog { border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--ink); background: var(--surface); width: min(460px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 20px; box-shadow: var(--shadow-dialog); }
 dialog::backdrop { background: color-mix(in srgb, var(--rail) 54%, transparent); }
 dialog p { margin-top: 8px; overflow-wrap: anywhere; }
 .dialog-actions { justify-content: flex-end; margin-top: 16px; }
-#palette-dialog::backdrop { background: color-mix(in srgb, var(--rail) 16%, transparent); }
+#settings-dialog::backdrop { background: color-mix(in srgb, var(--rail) 16%, transparent); }
 .palette-options { display: grid; gap: 8px; min-inline-size: 0; margin: 16px 0 0; padding: 0; border: 0; }
+.palette-options legend { margin-bottom: 8px; padding: 0; font-weight: 650; }
 .palette-choice {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) clamp(65px, 20vw, 112px);
@@ -479,7 +477,6 @@ dialog p { margin-top: 8px; overflow-wrap: anywhere; }
   .intake:not(.loaded) .intake-actions { flex: 1 1 100%; }
   .intake:not(.loaded) #upload { flex: 1; }
   .intake.loaded .intake-content { flex-basis: 100px; }
-  .examples-options { min-width: min(148px, calc(100vw - 52px)); }
   .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .panels { grid-template-columns: minmax(0, 1fr); }
 }
@@ -498,5 +495,5 @@ dialog p { margin-top: 8px; overflow-wrap: anywhere; }
   th:first-child, td:first-child { padding-left: 10px; }
   th:last-child, td:last-child { padding-right: 10px; }
   .card-head, .panel-filters { padding-inline: 10px; }
-  #confirmation .dialog-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+  :is(#confirmation, #rebalance-confirmation) .dialog-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
 }

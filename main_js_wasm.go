@@ -18,8 +18,6 @@ var warehouseDemo []byte
 //go:embed examples/demo-warehouse-classes.json
 var warehouseClassesDemo []byte
 
-const maxImportBytes = 8 << 20
-
 func main() {
 	var session *reserve.Session
 	handler := js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -64,11 +62,24 @@ func main() {
 			if err == nil {
 				data = map[string]any{"state": session.Snapshot(), "change": change}
 			}
-		case "export":
+		case "rebalance":
 			if session == nil {
 				return reply(nil, errors.New("Сначала загрузите набор."))
 			}
-			data = session.Export()
+			var change *reserve.RebalanceChange
+			change, err = session.ApplyRebalance()
+			if err == nil {
+				data = map[string]any{"state": session.Snapshot(), "change": change}
+			}
+		case "export", "export-session":
+			if session == nil {
+				return reply(nil, errors.New("Сначала загрузите набор."))
+			}
+			if action == "export-session" {
+				data = session.ResumableExport()
+			} else {
+				data = session.Export()
+			}
 		default:
 			err = errors.New("Неизвестная команда.")
 		}
@@ -92,8 +103,8 @@ func loadSession(source string, file, operations js.Value) (*reserve.Session, er
 			return nil, errors.New("Файл набора недоступен.")
 		}
 		size := file.Get("byteLength").Int()
-		if size > maxImportBytes {
-			return nil, errors.New("Размер файла превышает 8 МБ.")
+		if size > reserve.MaxDocumentBytes {
+			return nil, errors.New("Размер файла превышает 32 МБ.")
 		}
 		raw = make([]byte, size)
 		js.CopyBytesToGo(raw, file)
@@ -101,7 +112,7 @@ func loadSession(source string, file, operations js.Value) (*reserve.Session, er
 		return nil, errors.New("Неизвестный источник данных.")
 	}
 
-	session, err := reserve.Load(raw)
+	session, err := reserve.LoadDocument(raw)
 	if err != nil || operations.IsUndefined() {
 		return session, err
 	}
@@ -116,6 +127,10 @@ func loadSession(source string, file, operations js.Value) (*reserve.Session, er
 			session.RestoreLocalCalculation()
 		case "cancel":
 			if _, err := session.Cancel(operation.Get("id").String()); err != nil {
+				return nil, err
+			}
+		case "rebalance":
+			if _, err := session.ApplyRebalance(); err != nil {
 				return nil, err
 			}
 		default:

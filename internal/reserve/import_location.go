@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
@@ -50,8 +51,7 @@ func ImportErrorLocation(err error) *ImportLocation {
 	return nil
 }
 
-// Resolve locations only for rejected imports. Successful imports use the
-// normal decoder without a second pass over the source.
+// Resolve locations for rejected imports.
 func locateImportError(raw []byte, err error) error {
 	var problem *importProblem
 	if !errors.As(err, &problem) {
@@ -62,6 +62,7 @@ func locateImportError(raw []byte, err error) error {
 	offset := -1
 	if problem.offset != nil {
 		offset = *problem.offset
+		location.Path = formatSourcePath(problem.path)
 	} else if problem.path != nil || problem.find != nil {
 		path := problem.path
 		closest := -1
@@ -103,6 +104,40 @@ type sourceValue struct {
 	token     json.Token
 	offset    int
 	keyOffset int
+}
+
+func rejectDuplicateKeys(raw []byte) error {
+	var problem error
+	var objectKeys []map[string]bool
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	walkSource(decoder, raw, nil, -1, func(value sourceValue) bool {
+		depth := len(value.path)
+		if value.keyOffset >= 0 {
+			name := value.path[depth-1].(string)
+			key := name
+			if depth == 1 || depth == 3 && value.path.in("requests") {
+				key = strings.ToLower(key)
+			}
+			keys := objectKeys[depth-1]
+			if keys[key] {
+				problem = &importProblem{
+					error: fmt.Errorf("Ключ %q встречается несколько раз в одном объекте.", name),
+					path:  slices.Clone(value.path), offset: &value.keyOffset,
+				}
+				return true
+			}
+			keys[key] = true
+		}
+		if value.token == json.Delim('{') {
+			for len(objectKeys) <= depth {
+				objectKeys = append(objectKeys, nil)
+			}
+			objectKeys[depth] = make(map[string]bool)
+		}
+		return false
+	})
+	return problem
 }
 
 func walkSource(decoder *json.Decoder, raw []byte, path sourcePath, keyOffset int, visit func(sourceValue) bool) bool {
@@ -269,7 +304,7 @@ func integerToken(token json.Token, bits int) bool {
 func (value sourceValue) matchesUnknownField(name string) bool {
 	path := value.path
 	if len(path) == 1 && path[0] == name {
-		return !foldedMember(name, "stock", "warehouses", "requests", warehouseClassesField)
+		return !foldedMember(name, "stock", "warehouses", "requests", warehouseClassesField, "allow_unclassified_transfers", "blocked_routes")
 	}
 	return len(path) == 3 && path[2] == name && path.in("requests") &&
 		!foldedMember(name, "id", "priority", "items", "warehouse")

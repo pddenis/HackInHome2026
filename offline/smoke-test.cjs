@@ -49,7 +49,6 @@ globalThis.document = {
 };
 globalThis.matchMedia = () => ({ matches: false });
 const get = (id) => document.getElementById(id);
-get("demo-menu").append(new Element("summary"));
 const harnessButtons = ["", "reserved", "waiting", "cancelled"].map(status => {
   const button = new Element("button");
   button.dataset.status = status;
@@ -63,6 +62,12 @@ for (const [, source] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
 const settle = async () => {
   while (vm.runInThisContext("busy")) await new Promise(setImmediate);
 };
+async function loadFixture(relativePath) {
+  const file = path.join(__dirname, "..", relativePath);
+  get("file").files = [Object.assign(new Blob([fs.readFileSync(file)]), { name: path.basename(file) })];
+  get("file").listeners.change();
+  await settle();
+}
 const rows = () => get("requests").children.map(row => row.children[0].children[0].textContent);
 function enter(id, value, event = "change") {
   get(id).value = value;
@@ -72,9 +77,8 @@ function enter(id, value, event = "change") {
   await settle();
   assert.equal(get("workspace").hidden, true);
   assert.equal(get("export").hidden, true);
-  get("demo").click();
-  await settle();
-  assert.equal(get("data-title").textContent, "Пример · Один склад");
+  await loadFixture("demo.json");
+  assert.equal(get("data-title").textContent, "demo.json");
   assert.deepEqual(rows(), ["R103", "R101", "R102", "R104"]);
   assert.equal(get("detail-title").textContent, "Заявка R102");
   enter("request-search", "r10", "input");
@@ -91,11 +95,10 @@ function enter(id, value, event = "change") {
   get("file").listeners.change();
   await settle();
   assert.equal(get("import-error").hidden, false);
-  assert.equal(get("data-title").textContent, "Пример · Один склад");
+  assert.equal(get("data-title").textContent, "demo.json");
   assert.equal(rows().length, 4);
 
-  get("warehouse-demo").click();
-  await settle();
+  await loadFixture("examples/demo-warehouses.json");
   assert.equal(get("recalculate").hidden, false);
   assert.equal(get("recalculate").disabled, false);
   assert.equal(get("transfer-plan").hidden, true);
@@ -131,8 +134,7 @@ function enter(id, value, event = "change") {
   assert.equal(output.requests.length, 4);
   assert.equal(output.warehouses.SOUTH.ONT, 1);
 
-  get("warehouse-classes-demo").click();
-  await settle();
+  await loadFixture("examples/demo-warehouse-classes.json");
   assert.equal(get("data-description").textContent, "4 склада");
   enter("request-search", "R104", "input");
   assert.deepEqual(get("detail-items").children[0].children.map(cell => cell.textContent),

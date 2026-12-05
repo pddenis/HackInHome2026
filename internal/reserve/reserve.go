@@ -72,10 +72,12 @@ type Request struct {
 type Warehouses map[string]Quantities
 
 type input struct {
-	Stock            Quantities      `json:"stock"`
-	Warehouses       Warehouses      `json:"warehouses"`
-	WarehouseClasses json.RawMessage `json:"warehouse_classes"`
-	Requests         []Request       `json:"requests"`
+	Stock                      Quantities      `json:"stock"`
+	Warehouses                 Warehouses      `json:"warehouses"`
+	WarehouseClasses           json.RawMessage `json:"warehouse_classes"`
+	AllowUnclassifiedTransfers bool            `json:"allow_unclassified_transfers,omitempty"`
+	BlockedRoutes              [][]string      `json:"blocked_routes,omitempty"`
+	Requests                   []Request       `json:"requests"`
 }
 
 type Status string
@@ -88,10 +90,18 @@ const (
 
 type RequestView struct {
 	Request
-	Status    Status     `json:"status"`
-	Deficit   Quantities `json:"deficit"`
-	Available Quantities `json:"available,omitempty"`
-	Transfers []Transfer `json:"transfers,omitempty"`
+	Status         Status                   `json:"status"`
+	Deficit        Quantities               `json:"deficit"`
+	DeficitReasons map[string]DeficitReason `json:"deficit_reasons,omitempty"`
+	Available      Quantities               `json:"available,omitempty"`
+	Transfers      []Transfer               `json:"transfers,omitempty"`
+}
+
+type DeficitReason struct {
+	Missing     int64 `json:"missing,omitempty"`
+	Reserved    int64 `json:"reserved,omitempty"`
+	Unreachable int64 `json:"unreachable,omitempty"`
+	Protected   int64 `json:"protected,omitempty"`
 }
 
 type Transfer struct {
@@ -129,8 +139,9 @@ type Export struct {
 }
 
 type Cancellation struct {
-	ID            string   `json:"id"`
-	NewlyReserved []string `json:"newly_reserved"`
+	ID            string           `json:"id"`
+	NewlyReserved []string         `json:"newly_reserved"`
+	Proposal      *RebalanceChange `json:"proposal,omitempty"`
 }
 
 var (
@@ -140,16 +151,23 @@ var (
 
 // Session owns one working dataset. Callers must serialize mutations.
 type Session struct {
+	inputJSON        json.RawMessage
+	operations       []Operation
 	stock            Quantities
 	warehouses       Warehouses
 	locations        []string
 	links            map[string][]warehouseLink
+	blockedRoutes    map[warehousePair]bool
+	allowFallback    bool
 	requests         []RequestView
 	transfersEnabled bool
 	localStatuses    []Status
 }
 
 func Load(raw []byte) (*Session, error) {
+	if len(raw) > MaxInputBytes {
+		return nil, ErrInputTooLarge
+	}
 	data, err := parse(raw)
 	if err != nil {
 		return nil, locateImportError(raw, err)
@@ -162,12 +180,22 @@ func Load(raw []byte) (*Session, error) {
 	if err != nil {
 		return nil, locateImportError(raw, err)
 	}
+	blocked, err := validateBlockedRoutes(data)
+	if err != nil {
+		return nil, locateImportError(raw, err)
+	}
 	if err := validateRequests(data, totals); err != nil {
 		return nil, locateImportError(raw, err)
 	}
 	slices.SortFunc(data.Requests, compareRequests)
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})); err != nil {
+		return nil, err
+	}
 	session := &Session{
-		stock: totals, warehouses: warehouses, locations: sortedCodes(warehouses), links: links,
+		inputJSON: compact.Bytes(),
+		stock:     totals, warehouses: warehouses, locations: sortedCodes(warehouses), links: links,
+		blockedRoutes: blocked, allowFallback: data.AllowUnclassifiedTransfers,
 		requests: make([]RequestView, 0, len(data.Requests)),
 	}
 	for _, request := range data.Requests {
@@ -183,6 +211,9 @@ func parse(raw []byte) (input, error) {
 		return input{}, errors.New("Сохраните файл в кодировке UTF-8.")
 	}
 	raw = bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
+	if err := rejectDuplicateKeys(raw); err != nil {
+		return input{}, err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&data); err != nil {
@@ -420,6 +451,10 @@ func (s *Session) freeStock() availability {
 }
 
 func (s *Session) allocate() []string {
+	return s.allocateAvoiding(nil)
+}
+
+func (s *Session) allocateAvoiding(avoid map[transferChoice]bool) []string {
 	free := s.freeStock()
 	waiting := s.waitingByWarehouse()
 	reserved := []string{}
@@ -434,7 +469,7 @@ func (s *Session) allocate() []string {
 		}
 		var supplies []warehouseSupply
 		if s.transfersEnabled {
-			available, linkedSupplies := s.warehouseAvailability(request.Request, free, waiting)
+			available, linkedSupplies := s.warehouseAvailability(request.Request, free, waiting, avoid)
 			if !fits(request.Items, available) {
 				continue
 			}
@@ -500,6 +535,10 @@ func (free availability) reserve(request Request, supplies []warehouseSupply) []
 }
 
 func (s *Session) Cancel(id string) (Cancellation, error) {
+	return s.cancel(id, true)
+}
+
+func (s *Session) cancel(id string, preview bool) (Cancellation, error) {
 	for index := range s.requests {
 		request := &s.requests[index]
 		if request.ID != id {
@@ -510,7 +549,12 @@ func (s *Session) Cancel(id string) (Cancellation, error) {
 		}
 		request.Status = Cancelled
 		request.Transfers = nil
-		return Cancellation{ID: id, NewlyReserved: s.allocate()}, nil
+		s.operations = append(s.operations, Operation{Action: "cancel", ID: id})
+		result := Cancellation{ID: id, NewlyReserved: s.allocate()}
+		if preview {
+			_, result.Proposal = s.rebalancePlan()
+		}
+		return result, nil
 	}
 	return Cancellation{}, ErrUnknownRequest
 }
@@ -522,15 +566,12 @@ func (s *Session) RecalculateWithTransfers() {
 		return
 	}
 	s.transfersEnabled = true
+	s.operations = append(s.operations, Operation{Action: "recalculate"})
 	s.localStatuses = make([]Status, len(s.requests))
-	for index := range s.requests {
-		request := &s.requests[index]
+	for index, request := range s.requests {
 		s.localStatuses[index] = request.Status
-		if request.Status == Reserved {
-			request.Status = Waiting
-		}
 	}
-	s.allocate()
+	s.requests = s.bestPlan()
 }
 
 // RestoreLocalCalculation restores the allocation from before transfers and
@@ -540,6 +581,7 @@ func (s *Session) RestoreLocalCalculation() {
 		return
 	}
 	s.transfersEnabled = false
+	s.operations = append(s.operations, Operation{Action: "restore-local"})
 	for index := range s.requests {
 		request := &s.requests[index]
 		if request.Status != Cancelled {
@@ -563,13 +605,16 @@ func (s *Session) Snapshot() Snapshot {
 		if request.Status == Waiting {
 			available := free.total
 			if multipleWarehouses {
-				available, _ = s.warehouseAvailability(request.Request, free, waiting)
+				available, _ = s.warehouseAvailability(request.Request, free, waiting, nil)
 				request.Available = available
 			}
 			for code, needed := range request.Items {
 				if short := needed - available[code]; short > 0 {
 					request.Deficit[code] = short
 				}
+			}
+			if len(request.Deficit) != 0 {
+				request.DeficitReasons = s.explainDeficit(request, free)
 			}
 		}
 		requests = append(requests, request)

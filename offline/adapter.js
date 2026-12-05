@@ -48,7 +48,7 @@ function checkpointOperations(saved) {
   if ("operations" in saved) {
     if (!Array.isArray(saved.operations) || saved.operations.some((step) =>
       step?.action === "cancel" ? typeof step.id !== "string"
-        : step?.action !== "recalculate" && step?.action !== "restore-local")) {
+        : !["recalculate", "restore-local", "rebalance"].includes(step?.action))) {
       throw new Error("Сохранённые данные повреждены.");
     }
     return saved.operations;
@@ -115,8 +115,8 @@ async function api(path, options) {
   if (path === "state") return restoreCheckpoint();
   let input;
   if (path === "import") {
-    if (options.body.size > 8 * 1024 * 1024) {
-      throw new Error("Размер файла превышает 8 МБ.");
+    if (options.body.size > 32 * 1024 * 1024) {
+      throw new Error("Размер файла превышает 32 МБ.");
     }
     try {
       input = new Uint8Array(await options.body.arrayBuffer());
@@ -130,7 +130,7 @@ async function api(path, options) {
   if (path === "import" || path === "demo" || path === "demo-warehouses" || path === "demo-warehouse-classes") {
     const name = decodeURIComponent(options?.headers?.["X-Source-Name"] ?? "") || "Текущий набор";
     await rememberCheckpoint({ source: path, name, file: input, operations: [] });
-  } else if (activeCheckpoint && (path === "cancel" || path === "recalculate" || path === "restore-local")) {
+  } else if (activeCheckpoint && ["cancel", "recalculate", "restore-local", "rebalance"].includes(path)) {
     const step = path === "cancel" ? { action: path, id: result.change.id } : { action: path };
     await rememberCheckpoint({ ...activeCheckpoint, operations: [...activeCheckpoint.operations, step] });
   }

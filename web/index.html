@@ -22,7 +22,12 @@
     </nav>
     <div class="rail-actions">
       <button id="recalculate" class="button recalculate-button" type="button" aria-label="Пересчитать с перевозками" title="Пересчитать с перевозками" hidden>Пересчитать</button>
-      <button id="open-palette" class="button secondary palette-button" type="button" aria-haspopup="dialog" aria-controls="palette-dialog">Палитра</button>
+      <button id="open-settings" class="button secondary settings-button" type="button" aria-label="Настройки" title="Настройки" aria-haspopup="dialog" aria-controls="settings-dialog">
+        <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 3h4l.5 2.8 1.6.9 2.7-1 2 3.5-2.2 1.8v2l2.2 1.8-2 3.5-2.7-1-1.6.9-.5 2.8h-4l-.5-2.8-1.6-.9-2.7 1-2-3.5 2.2-1.8v-2L3.2 9.2l2-3.5 2.7 1 1.6-.9z"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+      </button>
     </div>
   </aside>
 
@@ -44,14 +49,6 @@
           <div class="intake-actions">
             <p id="drop-hint" class="drop-hint">Перетащите JSON сюда</p>
             <button id="upload" class="button primary" type="button">Выбрать JSON</button>
-            <details id="demo-menu" class="examples">
-              <summary class="button secondary">Примеры<span class="chevron" aria-hidden="true"></span></summary>
-              <div class="examples-options">
-                <button id="demo" type="button">Один склад</button>
-                <button id="warehouse-demo" type="button">Три склада</button>
-                <button id="warehouse-classes-demo" type="button">Связи складов</button>
-              </div>
-            </details>
           </div>
         </div>
         <div id="import-error" class="notice error" hidden>
@@ -137,6 +134,10 @@
                 <thead><tr><th scope="col">Материал</th><th scope="col">Нужно</th><th scope="col" id="detail-available">Свободно</th><th scope="col" id="detail-short-header">Не хватает</th></tr></thead>
                 <tbody id="detail-items"></tbody>
               </table>
+              <details id="deficit-reasons" class="deficit-reasons" hidden>
+                <summary>Почему материалов не хватает</summary>
+                <ul id="deficit-reason-list"></ul>
+              </details>
               <section id="transfer-plan" aria-labelledby="transfer-title" hidden>
                 <h3 id="transfer-title">План перемещений</h3>
                 <table class="transfer-table" aria-labelledby="transfer-title">
@@ -184,10 +185,10 @@
     <span>Перетащите сюда JSON-файл</span>
   </div>
 
-  <dialog id="palette-dialog" aria-labelledby="palette-title" aria-describedby="palette-description">
-    <h2 id="palette-title">Цветовая палитра</h2>
-    <p id="palette-description">Цвета всего сайта меняются сразу при выборе.</p>
-    <fieldset id="palette-options" class="palette-options" aria-label="Варианты палитры">
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <h2 id="settings-title">Настройки</h2>
+    <fieldset id="palette-options" class="palette-options">
+      <legend>Цветовая палитра</legend>
       <label class="palette-choice">
         <input type="radio" name="palette" value="pine" checked>
         <span>Хвойная</span>
@@ -227,6 +228,17 @@
       <div class="dialog-actions">
         <button class="button secondary" value="back" autofocus>Сохранить резерв</button>
         <button class="button danger filled" value="cancel">Отменить резерв</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="rebalance-confirmation" aria-labelledby="rebalance-title" aria-describedby="rebalance-gained rebalance-lost">
+    <form method="dialog">
+      <h2 id="rebalance-title">Перераспределить резервы?</h2>
+      <p id="rebalance-gained"></p>
+      <p id="rebalance-lost"></p>
+      <div class="dialog-actions">
+        <button class="button secondary" value="keep" autofocus>Сохранить текущие резервы</button>
+        <button class="button primary" value="apply">Подтвердить перераспределение</button>
       </div>
     </form>
   </dialog>

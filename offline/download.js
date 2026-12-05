@@ -3,7 +3,7 @@ download.href = "#";
 download.addEventListener("click", (event) => {
   event.preventDefault();
   run(async () => {
-    const result = await api("export");
+    const result = await api("export-session");
     const content = JSON.stringify(result, null, 2) + "\n";
     const url = URL.createObjectURL(new Blob([content], { type: "application/json;charset=utf-8" }));
     const link = document.createElement("a");

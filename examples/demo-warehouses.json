@@ -1,4 +1,5 @@
 {
+  "allow_unclassified_transfers": true,
   "warehouses": {
     "MAIN": {"CORD": 2, "ONT": 1, "ADAPTER": 2},
     "NORTH": {"CORD": 3, "ONT": 3, "ADAPTER": 1},

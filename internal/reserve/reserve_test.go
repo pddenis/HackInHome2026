@@ -59,6 +59,7 @@ func TestCancellationPreservesOtherHolders(t *testing.T) {
 func TestWarehouseShortageLeavesStockAvailableToLaterRequests(t *testing.T) {
 	s := loadWithTransfers(t, `{
 	  "warehouses": {"HOME": {"X": 1}, "NORTH": {"Y": 1}, "SOUTH": {"X": 1}},
+	  "allow_unclassified_transfers": true,
 	  "requests": [
 	    {"id": "A", "priority": 1, "warehouse": "HOME", "items": {"X": 3, "Y": 1}},
 	    {"id": "B", "priority": 2, "warehouse": "NORTH", "items": {"Y": 1}}
@@ -153,7 +154,7 @@ func TestImportErrorLocation(t *testing.T) {
 		{"syntax", "{\n  \"stock\":{\"X\":1,},\n  \"requests\":[]\n}", &ImportLocation{Line: 2, Column: 18}},
 		{"extra JSON", "{\"stock\":{},\"requests\":[]}\n  {}", &ImportLocation{Line: 2, Column: 3}},
 		{"BOM, CRLF and Unicode", "\xef\xbb\xbf{\r\n  \"stock\": {\"ШНУР\": -1},\r\n  \"requests\": []\r\n}", &ImportLocation{Path: `$.stock["ШНУР"]`, Line: 2, Column: 21}},
-		{"duplicate map key", "{\n  \"stock\":{\"CORD\":1,\n    \"CORD\":-1},\n  \"requests\":[]\n}", &ImportLocation{Path: "$.stock.CORD", Line: 3, Column: 12}},
+		{"duplicate map key", "{\n  \"stock\":{\"CORD\":1,\n    \"CORD\":-1},\n  \"requests\":[]\n}", &ImportLocation{Path: "$.stock.CORD", Line: 3, Column: 5}},
 		{"whole file encoding", "\xff", nil},
 	}
 	for _, test := range tests {
