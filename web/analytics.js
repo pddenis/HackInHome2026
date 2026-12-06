@@ -237,11 +237,15 @@ function downloadPlan(rows, useTransfers) {
     const sources = [...row.sources].map(([from, quantity]) => from + " × " + quantity).join(", ");
     lines.push([...deliveryValues(row), sources].map(csvCell).join(";"));
   }
+  downloadCSV(lines, useTransfers ? "purchase-plan-transfers.csv" : "purchase-plan-direct.csv");
+}
+
+function downloadCSV(lines, filename) {
   const content = new Blob(["\uFEFF", lines.join("\r\n"), "\r\n"], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(content);
   const link = el("a");
   link.href = url;
-  link.download = useTransfers ? "purchase-plan-transfers.csv" : "purchase-plan-direct.csv";
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

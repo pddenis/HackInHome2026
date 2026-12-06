@@ -7,6 +7,10 @@
   <title>Резерв материалов</title>
   <link rel="stylesheet" href="/styles.css">
   <script src="/analytics.js" defer></script>
+  <script src="/demand.js" defer></script>
+  <script src="/demand-fit.js" defer></script>
+  <script src="/advisor.js" defer></script>
+  <script src="/advisor-view.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -41,6 +45,11 @@
           <rect x="10" y="8" width="4" height="12" rx="1.2"/>
           <rect x="17" y="3" width="4" height="17" rx="1.2"/>
         </svg>Аналитика
+      </button>
+      <button id="nav-advisor" type="button" aria-controls="advisor-view" aria-pressed="false">
+        <svg class="icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M10 4l2.6 6.4L19 13l-6.4 2.6L10 22l-2.6-6.4L1 13l6.4-2.6zM19 1l1.3 3.7L24 6l-3.7 1.3L19 11l-1.3-3.7L14 6l3.7-1.3z"/>
+        </svg>Обзор ИИ
       </button>
       <button id="nav-history" type="button" aria-controls="history-view" aria-pressed="false">
         <svg class="icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -296,7 +305,7 @@
           <header class="delivery-head">
             <div>
               <h2 id="delivery-title">Следующая поставка</h2>
-              <p>Прогноз по текущим ожидающим заявкам.</p>
+              <p>Расчёт по текущим ожидающим заявкам.</p>
             </div>
             <button id="delivery-download" type="button" class="button secondary">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -359,6 +368,83 @@
         </div>
       </div>
     </section>
+    <section id="advisor-view" aria-labelledby="advisor-title" hidden>
+      <header class="advisor-head">
+        <div>
+          <h1 id="advisor-title">Обзор ИИ <span>Локальная модель</span></h1>
+          <p>Какой запас купить, если повторятся комплекты из текущего набора?</p>
+        </div>
+        <div id="advisor-controls" hidden>
+          <label>Новых заявок
+            <input id="advisor-horizon" type="number" min="1" max="50" step="1" value="10" aria-describedby="advisor-bounds">
+          </label>
+          <label>Лимит запаса, ед.
+            <input id="advisor-limit" type="number" min="0" max="1000" step="1" value="20" aria-describedby="advisor-bounds">
+          </label>
+        </div>
+      </header>
+      <p id="advisor-empty" class="card analysis-empty">Загрузите JSON, чтобы получить рекомендации по закупке.</p>
+      <p id="advisor-bounds" role="alert" hidden>Укажите целые числа. Новых заявок может быть от 1 до 50, лимит запаса — от 0 до 1000 единиц.</p>
+      <div id="advisor-content" hidden>
+        <div class="advisor-results" aria-live="polite" aria-atomic="true">
+          <section class="card advisor-buy">
+            <h2>Купить по всей сети</h2>
+            <p><strong id="advisor-total"></strong> ед.</p>
+            <dl>
+              <div><dt>Для очереди</dt><dd id="advisor-now"></dd></div>
+              <div><dt>Запас на будущее</dt><dd id="advisor-extra"></dd></div>
+            </dl>
+          </section>
+          <section class="card advisor-compare">
+            <h2>Сколько новых заявок будут ждать</h2>
+            <p id="advisor-caption"></p>
+            <div id="advisor-bars">
+              <div>Без запаса <strong id="advisor-before"></strong></div>
+              <div class="advisor-track" aria-hidden="true"><span id="advisor-before-bar"></span></div>
+              <div>С запасом <strong id="advisor-after"></strong></div>
+              <div class="advisor-track" aria-hidden="true"><span id="advisor-after-bar"></span></div>
+              <p id="advisor-range"></p>
+            </div>
+          </section>
+        </div>
+        <section class="card advisor-order" aria-labelledby="advisor-order-title">
+          <header class="delivery-head">
+            <h2 id="advisor-order-title">Что и куда купить</h2>
+            <button type="button" class="button secondary" id="advisor-download">Скачать рекомендации CSV</button>
+          </header>
+          <div class="advisor-advice" aria-live="polite">
+            <p id="advisor-current"></p>
+            <p id="advisor-tip"></p>
+            <p id="advisor-evidence"></p>
+          </div>
+          <div class="advisor-filters">
+            <label id="advisor-location" hidden>Склад в таблице
+              <select id="advisor-warehouse"><option value="">Все склады</option></select>
+            </label>
+            <label><input id="advisor-all" type="checkbox"> Включая позиции без закупки</label>
+          </div>
+          <p id="advisor-no-rows" class="analysis-empty" hidden></p>
+          <table id="advisor-table" aria-labelledby="advisor-order-title">
+            <thead><tr>
+              <th scope="col">Материал и склад</th>
+              <th scope="col">Прогноз спроса</th>
+              <th scope="col">Для очереди</th>
+              <th scope="col">В запас</th>
+              <th scope="col">Купить, ед.</th>
+              <th scope="col">Обоснование</th>
+            </tr></thead>
+            <tbody id="advisor-rows"></tbody>
+          </table>
+          <nav id="advisor-pages" class="pagination" aria-label="Страницы рекомендаций" hidden>
+            <button id="advisor-pages-prev" class="button secondary page-button" type="button" aria-label="Назад" aria-controls="advisor-rows">‹</button>
+            <div id="advisor-pages-numbers" class="pagination-numbers"></div>
+            <span id="advisor-pages-status" class="pagination-status" role="status"></span>
+            <button id="advisor-pages-next" class="button secondary page-button" type="button" aria-label="Вперёд" aria-controls="advisor-rows">›</button>
+          </nav>
+        </section>
+      </div>
+    </section>
+
     <section id="history-view" class="card" aria-labelledby="history-title" hidden>
       <header class="card-head"><h2 id="history-title">История загрузок</h2></header>
       <p id="history-empty" class="stock-empty">Записи появятся после загрузки JSON.</p>

@@ -5,7 +5,7 @@ const ui = Object.fromEntries([
   "upload", "replace-upload", "file", "feedback", "import-error",
   "intro", "file-actions", "export", "data-source", "data-title", "data-description", "workspace",
   "nav-requests", "nav-materials", "nav-analytics", "nav-history", "requests-view", "materials-view",
-  "analytics-view", "history-view", "history-empty", "history-table", "history-rows",
+  "analytics-view", "nav-advisor", "advisor-view", "history-view", "history-empty", "history-table", "history-rows",
   "edit-warehouse-label", "edit-warehouse", "material-add", "material-code", "material-quantity",
   "stock-editor", "stock-editor-rows", "stock-draft-status", "stock-edit-error", "stock-save", "stock-confirmation",
   "file-drop-overlay",
@@ -33,7 +33,7 @@ const number = new Intl.NumberFormat("ru-RU");
 const historyTime = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "medium" });
 const historyKey = "material-reserve.import-history";
 const importHistory = readImportHistory();
-const sections = ["requests", "materials", "analytics", "history"];
+const sections = ["requests", "materials", "analytics", "advisor", "history"];
 const warehouseCount = new Intl.PluralRules("ru-RU");
 const statusButtons = Array.from(ui["status-filters"].querySelectorAll("button"));
 const paletteOptions = Array.from(ui["palette-options"].querySelectorAll("input"));
@@ -52,6 +52,7 @@ const detailPages = createPagination("detail-pages", 10, renderDetail);
 const stockPages = createPagination("stock-pages", 12, renderStock);
 const editorPages = createPagination("editor-pages", 10, renderStockEditor);
 const analytics = createAnalytics();
+const advisor = createAdvisorView();
 
 function createPagination(id, pageSize, renderPage) {
   const navigation = byId(id);
@@ -293,6 +294,7 @@ function showDataset(loaded, name) {
   setOptions(ui["filter-warehouse"], "Все склады", locations);
   setOptions(ui["stock-location"], "Все склады", locations);
   analytics.reset(locations);
+  advisor.reset(locations);
   ui["edit-warehouse"].replaceChildren(...locations.map((location) => new Option(location, location)));
   ui["edit-warehouse"].value = locations[0] ?? "";
   ui["edit-warehouse-label"].hidden = locations.length === 0;
@@ -786,6 +788,7 @@ function syncSections() {
     ui["nav-" + section].setAttribute("aria-pressed", String(activeSection === section));
   }
   if (activeSection === "analytics") analytics.render();
+  if (activeSection === "advisor") advisor.render();
 }
 
 function showSection(section) {
