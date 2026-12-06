@@ -41,6 +41,7 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("POST /api/demo", app.loadDemo)
 	mux.HandleFunc("POST /api/demo-warehouses", app.loadDemo)
 	mux.HandleFunc("POST /api/cancel", app.cancel)
+	mux.HandleFunc("POST /api/stock", app.editStock)
 	mux.HandleFunc("GET /api/export", app.export)
 	return mux
 }
@@ -153,6 +154,31 @@ func (app *application) cancel(w http.ResponseWriter, r *http.Request) {
 			Change reserve.Cancellation `json:"change"`
 		}{app.session.Snapshot(), result})
 	}
+}
+
+func (app *application) editStock(w http.ResponseWriter, r *http.Request) {
+	var edits []reserve.StockEdit
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxImportBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&edits); err != nil || len(edits) == 0 {
+		writeError(w, http.StatusBadRequest, "Укажите изменения остатков.")
+		return
+	}
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		writeError(w, http.StatusBadRequest, "Ожидается один список изменений.")
+		return
+	}
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if app.session == nil {
+		writeError(w, http.StatusConflict, "Сначала загрузите набор.")
+		return
+	}
+	if err := app.session.EditStock(edits); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, app.session.Snapshot())
 }
 
 func (app *application) export(w http.ResponseWriter, _ *http.Request) {

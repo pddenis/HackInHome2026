@@ -61,7 +61,7 @@ async function restoreCheckpoint() {
       saved.cancelled.some((id) => typeof id !== "string")) {
       throw new Error("Сохранённые данные повреждены.");
     }
-    const state = callReserve("restore", saved);
+    const state = callReserve("restore", { ...saved, changesJSON: JSON.stringify(saved.changes ?? []) });
     activeCheckpoint = saved;
     return { ...state, source_name: saved.name };
   } catch {
@@ -104,13 +104,16 @@ async function api(path, options) {
     }
   } else if (path === "cancel") {
     input = JSON.parse(options.body).id;
+  } else if (path === "stock") {
+    input = options.body;
   }
   const result = callReserve(path, input);
   if (path === "import" || path === "demo" || path === "demo-warehouses") {
     const name = decodeURIComponent(options?.headers?.["X-Source-Name"] ?? "") || "Текущий набор";
     await rememberCheckpoint({ source: path, name, file: input, cancelled: [] });
-  } else if (path === "cancel" && activeCheckpoint) {
-    await rememberCheckpoint({ ...activeCheckpoint, cancelled: [...activeCheckpoint.cancelled, result.change.id] });
+  } else if ((path === "cancel" || path === "stock") && activeCheckpoint) {
+    const change = path === "cancel" ? { cancel: result.change.id } : { stock: JSON.parse(input) };
+    await rememberCheckpoint({ ...activeCheckpoint, changes: [...(activeCheckpoint.changes ?? []), change] });
   }
   return result;
 }

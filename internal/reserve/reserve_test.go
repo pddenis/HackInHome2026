@@ -77,6 +77,73 @@ func TestWarehouseShortageLeavesStockAvailableToLaterRequests(t *testing.T) {
 	}
 }
 
+func TestWarehousePlanningMinimizesTransferredUnits(t *testing.T) {
+	s := loadTest(t, `{
+	  "warehouses": {"ALPHA": {"A": 1}, "BETA": {"A": 2}, "SITE": {"A": 0}},
+	  "requests": [
+	    {"id": "R1", "priority": 1, "warehouse": "SITE", "items": {"A": 2}},
+	    {"id": "R2", "priority": 2, "warehouse": "ALPHA", "items": {"A": 1}},
+	    {"id": "R3", "priority": 3, "warehouse": "BETA", "items": {"A": 1}}
+	  ]
+	}`)
+	snapshot := s.Snapshot()
+	checkRequests(t, snapshot, []string{"R1", "R2", "R3"}, []Status{Reserved, Reserved, Waiting})
+	want := []Transfer{{From: "BETA", To: "SITE", Material: "A", Quantity: 2}}
+	if !reflect.DeepEqual(snapshot.Requests[0].Transfers, want) ||
+		snapshot.Requests[1].Warehouse != "ALPHA" || len(snapshot.Requests[1].Transfers) != 0 {
+		t.Fatalf("expected exactly two transferred units and local ALPHA usage: %+v", snapshot.Requests)
+	}
+	change, err := s.Cancel("R1")
+	if err != nil || !reflect.DeepEqual(change.NewlyReserved, []string{"R3"}) {
+		t.Fatalf("cancel R1: %+v, %v", change, err)
+	}
+	after := s.Snapshot()
+	checkRequests(t, after, []string{"R1", "R2", "R3"}, []Status{Cancelled, Reserved, Reserved})
+	if !reflect.DeepEqual(after.Requests[1], snapshot.Requests[1]) || len(after.Requests[2].Transfers) != 0 ||
+		after.Warehouses["BETA"].FreeStock["A"] != 1 || after.FreeStock["A"] != 1 {
+		t.Fatalf("unexpected distribution after cancellation: %+v", after)
+	}
+}
+
+func TestCancellationReplansNewlyReservedRequestsTogether(t *testing.T) {
+	s := loadTest(t, `{
+	  "warehouses": {"ALPHA": {"A": 1}, "BETA": {"A": 2}, "SITE": {"A": 0}},
+	  "requests": [
+	    {"id": "R0", "priority": 1, "warehouse": "SITE", "items": {"A": 3}},
+	    {"id": "R1", "priority": 2, "warehouse": "SITE", "items": {"A": 2}},
+	    {"id": "R2", "priority": 2, "warehouse": "ALPHA", "items": {"A": 1}}
+	  ]
+	}`)
+	change, err := s.Cancel("R0")
+	if err != nil || !reflect.DeepEqual(change.NewlyReserved, []string{"R1", "R2"}) {
+		t.Fatalf("cancel R0: %+v, %v", change, err)
+	}
+	snapshot := s.Snapshot()
+	checkRequests(t, snapshot, []string{"R0", "R1", "R2"}, []Status{Cancelled, Reserved, Reserved})
+	want := []Transfer{{From: "BETA", To: "SITE", Material: "A", Quantity: 2}}
+	if !reflect.DeepEqual(snapshot.Requests[1].Transfers, want) || len(snapshot.Requests[2].Transfers) != 0 {
+		t.Fatalf("newly reserved requests should use the global minimum: %+v", snapshot.Requests)
+	}
+}
+
+func TestGlobalPriorityAppliesBeforeWarehouseLocality(t *testing.T) {
+	s := loadTest(t, `{
+	  "warehouses": {"W1": {"A": 2}, "W2": {"A": 1}},
+	  "requests": [
+	    {"id": "R3", "priority": 2, "warehouse": "W2", "items": {"A": 1}},
+	    {"id": "R2", "priority": 1, "warehouse": "W1", "items": {"A": 1}},
+	    {"id": "R1", "priority": 1, "warehouse": "W1", "items": {"A": 2}}
+	  ]
+	}`)
+	snapshot := s.Snapshot()
+	checkRequests(t, snapshot, []string{"R1", "R2", "R3"}, []Status{Reserved, Reserved, Waiting})
+	want := []Transfer{{From: "W2", To: "W1", Material: "A", Quantity: 1}}
+	if len(snapshot.Requests[0].Transfers) != 0 || !reflect.DeepEqual(snapshot.Requests[1].Transfers, want) ||
+		!reflect.DeepEqual(snapshot.Requests[2].Deficit, Quantities{"A": 1}) || snapshot.FreeStock["A"] != 0 {
+		t.Fatalf("unexpected allocation for the two-warehouse example: %+v", snapshot)
+	}
+}
+
 func TestInvalidInput(t *testing.T) {
 	for name, raw := range map[string]string{
 		"missing stock":                       `{"requests":[]}`,

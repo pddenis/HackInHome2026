@@ -2,14 +2,19 @@
 
 const byId = (id) => document.getElementById(id);
 const ui = Object.fromEntries([
-  "demo", "warehouse-demo", "demo-menu", "upload", "replace-upload", "file", "feedback", "import-error",
-  "intro", "navigation", "file-actions", "export", "data-source", "data-title", "data-description", "workspace",
+  "upload", "replace-upload", "file", "feedback", "import-error",
+  "intro", "file-actions", "export", "data-source", "data-title", "data-description", "workspace",
+  "nav-requests", "nav-materials", "nav-analytics", "nav-history", "requests-view", "materials-view",
+  "analytics-view", "history-view", "history-empty", "history-table", "history-rows",
+  "edit-warehouse-label", "edit-warehouse", "material-add", "material-code", "material-quantity",
+  "stock-editor", "stock-editor-rows", "stock-draft-status", "stock-edit-error", "stock-save", "stock-confirmation",
   "file-drop-overlay",
   "queue-scroll", "requests", "stock", "stock-description", "detail-panel", "detail-title", "detail-context",
   "detail-status", "detail-note", "detail-available",
   "detail-short-header", "detail-items", "cancel-panel", "cancel", "confirmation",
   "confirm-description", "confirm-transfers", "status-filters", "request-search",
-  "filter-material", "filter-warehouse-label", "filter-warehouse", "filter-count",
+  "material-filter", "material-filter-toggle", "material-filter-summary", "material-filter-clear", "material-filter-options",
+  "filter-warehouse-label", "filter-warehouse", "filter-count",
   "reset-filters", "queue-empty", "queue-empty-text", "empty-reset", "stock-location-label",
   "stock-location", "stock-search", "stock-scroll", "stock-empty",
   "transfer-plan", "transfer-items", "open-palette", "palette-dialog",
@@ -25,14 +30,94 @@ const statuses = {
 };
 
 const number = new Intl.NumberFormat("ru-RU");
+const historyTime = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "medium" });
+const historyKey = "material-reserve.import-history";
+const importHistory = readImportHistory();
+const sections = ["requests", "materials", "analytics", "history"];
 const warehouseCount = new Intl.PluralRules("ru-RU");
 const statusButtons = Array.from(ui["status-filters"].querySelectorAll("button"));
 const paletteOptions = Array.from(ui["palette-options"].querySelectorAll("input"));
 const palettePreference = "material-reserve.palette";
 let state = null;
+let activeSection = "requests";
 let selectedId = null;
 let selectedStatus = "";
+const selectedMaterials = new Set();
 let busy = false;
+const stockDraft = new Map();
+let afterStockConfirmation;
+
+const queuePages = createPagination("queue-pages", 9, renderQueue);
+const detailPages = createPagination("detail-pages", 10, renderDetail);
+const stockPages = createPagination("stock-pages", 12, renderStock);
+const editorPages = createPagination("editor-pages", 10, renderStockEditor);
+
+function createPagination(id, pageSize, renderPage) {
+  const navigation = byId(id);
+  const previous = byId(id + "-prev");
+  const next = byId(id + "-next");
+  const numbers = byId(id + "-numbers");
+  const status = byId(id + "-status");
+  let page = 0;
+
+  function changePage(button, otherButton, offset) {
+    if (button.disabled) return;
+    const hadFocus = document.activeElement === button;
+    page += offset;
+    renderPage();
+    if (hadFocus && button.disabled) otherButton.focus({ preventScroll: true });
+  }
+
+  previous.addEventListener("click", () => changePage(previous, next, -1));
+  next.addEventListener("click", () => changePage(next, previous, 1));
+
+  function renderNumbers(lastPage) {
+    const buttons = [];
+    let previousIndex = -1;
+    for (let index = 0; index <= lastPage; index += 1) {
+      if (lastPage > 6 && index > 0 && index < lastPage && Math.abs(page - index) > 1) continue;
+      if (index > previousIndex + 1) {
+        const ellipsis = el("span", "…", "page-gap");
+        ellipsis.setAttribute("aria-hidden", "true");
+        buttons.push(ellipsis);
+      }
+      const label = number.format(index + 1);
+      const button = el("button", label, "button secondary page-button");
+      button.type = "button";
+      button.setAttribute("aria-label", "Страница " + label);
+      if (index === page) button.setAttribute("aria-current", "page");
+      button.addEventListener("click", () => {
+        if (page === index) return;
+        const hadFocus = document.activeElement === button;
+        page = index;
+        renderPage();
+        if (hadFocus) numbers.querySelector('[aria-current="page"]').focus({ preventScroll: true });
+      });
+      buttons.push(button);
+      previousIndex = index;
+    }
+    numbers.replaceChildren(...buttons);
+  }
+
+  return {
+    reset() {
+      page = 0;
+    },
+    visibleItems(items) {
+      const lastPage = Math.max(0, Math.ceil(items.length / pageSize) - 1);
+      page = Math.min(page, lastPage);
+      navigation.hidden = lastPage === 0;
+      previous.disabled = page === 0;
+      next.disabled = page === lastPage;
+      const label = `Страница ${number.format(page + 1)} из ${number.format(lastPage + 1)}`;
+      if (status.textContent !== label) {
+        status.textContent = label;
+        renderNumbers(lastPage);
+      }
+      return items.slice(page * pageSize, (page + 1) * pageSize);
+    },
+  };
+}
 
 function restorePalette() {
   let saved;
@@ -72,6 +157,48 @@ function el(tag, value = "", className = "") {
   node.textContent = value;
   node.className = className;
   return node;
+}
+
+function readImportHistory() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(historyKey));
+    if (Array.isArray(saved)) {
+      return saved.filter((entry) => typeof entry?.name === "string"
+        && Number.isFinite(Date.parse(entry.time))
+        && (typeof entry.error === "string" || Number.isInteger(entry.requests)));
+    }
+  } catch {
+    // History remains available in memory if storage is disabled.
+  }
+  return [];
+}
+
+function recordImport(entry) {
+  importHistory.unshift(entry);
+  try {
+    localStorage.setItem(historyKey, JSON.stringify(importHistory));
+  } catch {
+    // Do not interrupt the import when browser storage is unavailable.
+  }
+  if (activeSection === "history") renderHistory();
+}
+
+function renderHistory() {
+  ui["history-empty"].hidden = importHistory.length > 0;
+  ui["history-table"].hidden = importHistory.length === 0;
+  ui["history-rows"].replaceChildren(...importHistory.map((entry) => {
+    const row = el("tr");
+    const status = el("td");
+    const rejected = typeof entry.error === "string";
+    status.append(el("span", rejected ? "Отклонён" : "Обработан", "pill " + (rejected ? "waiting" : "reserved")));
+    const time = el("time", historyTime.format(new Date(entry.time)));
+    time.dateTime = entry.time;
+    const timestamp = el("td");
+    timestamp.append(time);
+    row.append(el("td", entry.name), timestamp, status, el("td", rejected ? "—" : number.format(entry.requests)),
+      el("td", entry.error ?? "—", "quiet"));
+    return row;
+  }));
 }
 
 function statusPill(status) {
@@ -122,9 +249,9 @@ async function run(action, errorTarget = ui.feedback) {
   if (busy) return;
   const previousFocus = document.activeElement;
   busy = true;
-  const controls = [ui.demo, ui["warehouse-demo"], ui.upload, ui["replace-upload"], ui.cancel];
+  ui["stock-editor"].inert = true;
+  const controls = [ui.upload, ui["replace-upload"], ui.cancel];
   for (const control of controls) control.disabled = true;
-  ui["demo-menu"].dataset.busy = "true";
   if (errorTarget === ui["import-error"]) showImportError();
   try {
     await action();
@@ -133,8 +260,8 @@ async function run(action, errorTarget = ui.feedback) {
     else notify(errorTarget, error.message, true);
   } finally {
     busy = false;
+    ui["stock-editor"].inert = false;
     for (const control of controls) control.disabled = false;
-    ui["demo-menu"].dataset.busy = "false";
     if (document.activeElement === document.body && previousFocus?.isConnected) {
       if (previousFocus === ui.upload && ui.upload.hidden) ui["data-source"].focus({ preventScroll: true });
       else if (!previousFocus.closest("[hidden]")) previousFocus.focus();
@@ -150,6 +277,11 @@ function setOptions(select, placeholder, values) {
 function showDataset(loaded, name) {
   state = loaded;
   selectedId = null;
+  detailPages.reset();
+  stockPages.reset();
+  editorPages.reset();
+  stockDraft.clear();
+  notify(ui["stock-edit-error"], "");
   const hasData = Boolean(loaded);
   const locations = Object.keys(loaded?.warehouses ?? {}).sort();
   ui["data-source"].classList.toggle("loaded", hasData);
@@ -157,22 +289,19 @@ function showDataset(loaded, name) {
   ui["data-description"].textContent = hasData
     ? formatWarehouseCount(locations.length || 1)
     : "Выберите JSON с заявками и остатками. Резервы рассчитаются автоматически.";
-  setOptions(ui["filter-material"], "Все материалы", Object.keys(loaded?.stock ?? {}).sort());
   setOptions(ui["filter-warehouse"], "Все склады", locations);
   setOptions(ui["stock-location"], "Все склады", locations);
+  ui["edit-warehouse"].replaceChildren(...locations.map((location) => new Option(location, location)));
+  ui["edit-warehouse"].value = locations[0] ?? "";
+  ui["edit-warehouse-label"].hidden = locations.length === 0;
+  ui["material-code"].value = "";
+  ui["material-quantity"].value = "";
   ui["stock-search"].value = "";
   ui["filter-warehouse-label"].hidden = locations.length === 0;
   ui["stock-location-label"].hidden = locations.length === 0;
   clearFilters();
-  const queueScroll = ui["queue-scroll"];
-  queueScroll.style.removeProperty("--imported-queue-height");
+  renderMaterialOptions();
   render();
-  if (loaded && !queueScroll.hidden) {
-    const height = matchMedia("(width > 1080px)").matches
-      ? queueScroll.getBoundingClientRect().height + "px"
-      : "var(--queue-list-height)";
-    queueScroll.style.setProperty("--imported-queue-height", height);
-  }
   showImportError();
   notify(ui.feedback, "");
 }
@@ -183,19 +312,59 @@ function formatWarehouseCount(count) {
 }
 
 function clearFilters() {
+  queuePages.reset();
   selectedStatus = "";
   ui["request-search"].value = "";
-  ui["filter-material"].value = "";
+  clearMaterialFilters();
+  ui["material-filter"].open = false;
   ui["filter-warehouse"].value = "";
 }
 
+function updateMaterialFilterSummary() {
+  const count = selectedMaterials.size;
+  const summary = count === 1 ? selectedMaterials.values().next().value
+    : count > 1 ? "Выбрано: " + number.format(count) : "Все материалы";
+  ui["material-filter-summary"].textContent = summary;
+  ui["material-filter-clear"].disabled = count === 0;
+}
+
+function clearMaterialFilters() {
+  selectedMaterials.clear();
+  for (const option of ui["material-filter-options"].querySelectorAll("input")) option.checked = false;
+  updateMaterialFilterSummary();
+}
+
+function renderMaterialOptions() {
+  const codes = new Set(Object.keys(state?.stock ?? {}));
+  for (const request of state?.requests ?? []) {
+    for (const code of Object.keys(request.items)) codes.add(code);
+  }
+  for (const code of selectedMaterials) {
+    if (!codes.has(code)) selectedMaterials.delete(code);
+  }
+  ui["material-filter-options"].replaceChildren(...[...codes].sort().map((code) => {
+    const option = el("label", "", "material-choice");
+    const checkbox = el("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = selectedMaterials.has(code);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) selectedMaterials.add(code);
+      else selectedMaterials.delete(code);
+      updateMaterialFilterSummary();
+      applyQueueFilters();
+    });
+    option.append(checkbox, el("span", code));
+    return option;
+  }));
+  updateMaterialFilterSummary();
+}
+
 function render() {
-  ui.intro.hidden = Boolean(state);
-  ui.navigation.hidden = !state;
   ui["file-actions"].hidden = !state;
   ui.upload.hidden = Boolean(state);
-  ui.workspace.hidden = !state;
+  ui["replace-upload"].hidden = !state;
   ui.export.hidden = !state;
+  syncSections();
   if (!state) return;
   const counts = { reserved: 0, waiting: 0, cancelled: 0 };
   for (const request of state.requests) counts[request.status] += 1;
@@ -205,34 +374,37 @@ function render() {
   }
   renderQueue();
   renderStock();
+  renderStockEditor();
 }
 
 function renderQueue() {
   const search = ui["request-search"].value.trim().toLowerCase();
-  const material = ui["filter-material"].value;
+  const materials = [...selectedMaterials];
   const warehouse = ui["filter-warehouse"].value;
-  const filtered = Boolean(selectedStatus || search || material || warehouse);
+  const filtered = Boolean(selectedStatus || search || materials.length || warehouse);
   const requests = state.requests.filter((request) =>
     (!selectedStatus || request.status === selectedStatus)
     && (!search || request.id.toLowerCase().includes(search))
-    && (!material || Object.hasOwn(request.items, material))
+    && materials.every((code) => Object.hasOwn(request.items, code))
     && (!warehouse || request.warehouse === warehouse),
   );
   for (const button of statusButtons) {
     button.setAttribute("aria-pressed", String(button.dataset.status === selectedStatus));
   }
-  if (!requests.some((request) => request.id === selectedId)) {
-    selectedId = requests.find((request) => request.status === "waiting")?.id
-      ?? requests[0]?.id ?? null;
+  const visibleRequests = queuePages.visibleItems(requests);
+  if (!visibleRequests.some((request) => request.id === selectedId)) {
+    selectedId = visibleRequests.find((request) => request.status === "waiting")?.id
+      ?? visibleRequests[0]?.id ?? null;
+    detailPages.reset();
   }
-  ui["filter-count"].textContent = "Показано " + number.format(requests.length)
+  ui["filter-count"].textContent = "Найдено " + number.format(requests.length)
     + " из " + number.format(state.requests.length);
   ui["reset-filters"].disabled = !filtered;
   ui["queue-scroll"].hidden = requests.length === 0;
   ui["queue-empty"].hidden = requests.length > 0;
   ui["queue-empty-text"].textContent = filtered ? "Заявки по этим фильтрам не найдены." : "В наборе нет заявок.";
   ui["empty-reset"].hidden = !filtered;
-  renderRequests(requests);
+  renderRequests(visibleRequests);
   renderDetail();
 }
 
@@ -266,10 +438,10 @@ function renderRequests(requests) {
     return row;
   });
   ui.requests.replaceChildren(...rows);
-  ui["queue-scroll"].scrollTop = 0;
 }
 
 function select(id) {
+  if (id !== selectedId) detailPages.reset();
   selectedId = id;
   for (const row of ui.requests.rows) {
     const button = row.querySelector("button");
@@ -293,19 +465,141 @@ function renderStock() {
     ? "Свободно для новых резервов на всех складах"
     : "Свободно для новых резервов";
   const materials = quantities(stock.free_stock).filter(([code]) => code.toLowerCase().includes(search));
-  const rows = materials.map(([code, free]) => {
+  const rows = stockPages.visibleItems(materials).map(([code, free]) => {
     const row = el("tr");
     row.append(el("td", code), el("td", free, "number"), el("td", number.format(stock.stock[code]), "quiet"));
     return row;
   });
   ui.stock.replaceChildren(...rows);
   ui["stock-scroll"].hidden = rows.length === 0;
-  ui["stock-scroll"].scrollTop = 0;
   const emptyMessage = search
     ? "Материалы по этому запросу не найдены."
     : "На складе нет материалов.";
   notify(ui["stock-empty"], rows.length ? "" : emptyMessage);
 }
+
+function materialStock(warehouse) {
+  return state.warehouses?.[warehouse]?.stock ?? state.stock;
+}
+
+function stageStock(warehouse, code, quantity) {
+  const stock = materialStock(warehouse);
+  const original = Object.hasOwn(stock, code) ? String(stock[code]) : null;
+  const key = JSON.stringify([warehouse, code]);
+  if (quantity === original) stockDraft.delete(key);
+  else stockDraft.set(key, { warehouse, code, quantity });
+  updateStockDraftStatus();
+}
+
+function updateStockDraftStatus() {
+  ui["stock-save"].disabled = stockDraft.size === 0;
+  ui["stock-draft-status"].textContent = stockDraft.size ? "Есть несохранённые изменения" : "";
+}
+
+function renderStockEditor() {
+  const warehouse = ui["edit-warehouse"].value;
+  const entries = new Map(Object.entries(materialStock(warehouse)));
+  for (const edit of stockDraft.values()) {
+    if (edit.warehouse !== warehouse) continue;
+    if (edit.quantity === null) entries.delete(edit.code);
+    else entries.set(edit.code, edit.quantity);
+  }
+  const rows = editorPages.visibleItems([...entries].sort(([a], [b]) => a.localeCompare(b, "ru"))).map(([code, amount]) => {
+    const row = el("tr");
+    const quantity = el("input");
+    quantity.type = "number";
+    quantity.min = "0";
+    quantity.max = String(Number.MAX_SAFE_INTEGER);
+    quantity.step = "1";
+    quantity.value = String(amount);
+    quantity.setAttribute("aria-label", "Количество " + code);
+    quantity.addEventListener("input", () => stageStock(warehouse, code, quantity.value));
+    const remove = el("button", "Убрать", "button danger");
+    remove.type = "button";
+    remove.setAttribute("aria-label", "Убрать " + code);
+    remove.addEventListener("click", () => {
+      stageStock(warehouse, code, null);
+      renderStockEditor();
+    });
+    const valueCell = el("td");
+    const actionCell = el("td");
+    valueCell.append(quantity);
+    actionCell.append(remove);
+    row.append(el("td", code), valueCell, actionCell);
+    return row;
+  });
+  ui["stock-editor-rows"].replaceChildren(...rows);
+  updateStockDraftStatus();
+}
+
+async function saveStock(afterSave) {
+  let saved = false;
+  notify(ui["stock-edit-error"], "");
+  await run(async () => {
+    const edits = [...stockDraft.values()].map((edit) => {
+      if (edit.quantity === null) return edit;
+      const quantity = Number(edit.quantity);
+      if (edit.quantity === "" || !Number.isSafeInteger(quantity) || quantity < 0) {
+        throw new Error(`Укажите целое неотрицательное количество для материала «${edit.code}».`);
+      }
+      return { ...edit, quantity };
+    });
+    state = await api("stock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(edits),
+    });
+    stockDraft.clear();
+    renderMaterialOptions();
+    render();
+    notify(ui.feedback, "Остатки обновлены. Резервы пересчитаны.");
+    saved = true;
+  }, ui["stock-edit-error"]);
+  if (saved) afterSave?.();
+}
+
+function confirmStockDraft(action) {
+  if (busy) return;
+  if (stockDraft.size === 0) {
+    action();
+    return;
+  }
+  afterStockConfirmation = action;
+  ui["stock-confirmation"].returnValue = "";
+  ui["stock-confirmation"].showModal();
+}
+
+ui["material-add"].addEventListener("submit", (event) => {
+  event.preventDefault();
+  const code = ui["material-code"].value.trim();
+  if (!code || busy) return;
+  stageStock(ui["edit-warehouse"].value, code, ui["material-quantity"].value);
+  ui["material-code"].value = "";
+  ui["material-quantity"].value = "";
+  renderStockEditor();
+});
+ui["edit-warehouse"].addEventListener("change", () => {
+  editorPages.reset();
+  renderStockEditor();
+});
+ui["stock-save"].addEventListener("click", () => saveStock());
+ui["stock-confirmation"].addEventListener("close", () => {
+  const action = afterStockConfirmation;
+  afterStockConfirmation = undefined;
+  if (ui["stock-confirmation"].returnValue === "save") saveStock(action);
+  if (ui["stock-confirmation"].returnValue === "discard") {
+    stockDraft.clear();
+    notify(ui["stock-edit-error"], "");
+    renderStockEditor();
+    action?.();
+  }
+});
+ui.export.addEventListener("click", (event) => {
+  if (stockDraft.size === 0) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  confirmStockDraft(() => ui.export.click());
+}, { capture: true });
 
 function renderDetail() {
   const request = state.requests.find((item) => item.id === selectedId);
@@ -329,10 +623,11 @@ function renderDetail() {
   ui["detail-short-header"].hidden = !waiting;
   ui["cancel-panel"].hidden = !reserved;
 
-  const rows = quantities(request.items).map(([code, needed]) => {
+  const materials = detailPages.visibleItems(quantities(request.items));
+  const rows = materials.map(([code, needed]) => {
     const row = el("tr");
     row.append(el("td", code), el("td", needed));
-    if (!cancelled) row.append(el("td", reserved ? needed : number.format(state.free_stock[code])));
+    if (!cancelled) row.append(el("td", reserved ? needed : number.format(state.free_stock[code] ?? 0)));
     if (waiting) {
       const shortage = Object.hasOwn(request.deficit, code) ? request.deficit[code] : 0;
       row.append(el("td", shortage > 0 ? number.format(shortage) : "—", shortage > 0 ? "deficit" : "quiet"));
@@ -351,17 +646,40 @@ function renderDetail() {
   }));
 }
 
+function applyQueueFilters() {
+  queuePages.reset();
+  renderQueue();
+}
+
+function applyStockFilters() {
+  stockPages.reset();
+  renderStock();
+}
+
 for (const button of statusButtons) {
   button.addEventListener("click", () => {
     selectedStatus = button.dataset.status;
-    renderQueue();
+    applyQueueFilters();
   });
 }
-ui["request-search"].addEventListener("input", renderQueue);
-ui["filter-material"].addEventListener("change", renderQueue);
-ui["filter-warehouse"].addEventListener("change", renderQueue);
-ui["stock-search"].addEventListener("input", renderStock);
-ui["stock-location"].addEventListener("change", renderStock);
+ui["request-search"].addEventListener("input", applyQueueFilters);
+ui["material-filter-clear"].addEventListener("click", () => {
+  clearMaterialFilters();
+  applyQueueFilters();
+  ui["material-filter-toggle"].focus();
+});
+document.addEventListener("pointerdown", (event) => {
+  const filter = ui["material-filter"];
+  if (filter.open && !filter.contains(event.target)) filter.open = false;
+});
+ui["material-filter"].addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !ui["material-filter"].open) return;
+  ui["material-filter"].open = false;
+  ui["material-filter-toggle"].focus();
+});
+ui["filter-warehouse"].addEventListener("change", applyQueueFilters);
+ui["stock-search"].addEventListener("input", applyStockFilters);
+ui["stock-location"].addEventListener("change", applyStockFilters);
 for (const button of [ui["reset-filters"], ui["empty-reset"]]) {
   button.addEventListener("click", () => {
     clearFilters();
@@ -371,16 +689,19 @@ for (const button of [ui["reset-filters"], ui["empty-reset"]]) {
 }
 
 function importFile(file) {
-  return run(async () => {
+  confirmStockDraft(() => run(async () => {
+    const entry = { name: file.name, time: new Date().toISOString() };
     const loaded = await api("import", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Source-Name": encodeURIComponent(file.name) },
       body: file,
     }).catch((error) => {
+      recordImport({ ...entry, error: error.message });
       throw new Error(`Не удалось загрузить файл «${file.name}». ${error.message}`, { cause: error });
     });
+    recordImport({ ...entry, requests: loaded.requests.length });
     showDataset(loaded, file.name);
-  }, ui["import-error"]);
+  }, ui["import-error"]));
 }
 
 for (const button of [ui.upload, ui["replace-upload"]]) {
@@ -398,7 +719,7 @@ const wideDropArea = matchMedia("(hover: hover) and (pointer: fine)");
 const isFileDrag = (event) => event.dataTransfer?.types.includes("Files");
 
 function findDropTarget(event) {
-  if (busy || ui.confirmation.open || ui["palette-dialog"].open) return null;
+  if (busy || ui.confirmation.open || ui["stock-confirmation"].open || ui["palette-dialog"].open) return null;
   if (!wideDropArea.matches) return intake.contains(event.target) ? intake : null;
   const { left, right, top, bottom } = dropOverlay.getBoundingClientRect();
   const { clientX: x, clientY: y } = event;
@@ -454,25 +775,28 @@ document.addEventListener("drop", async (event) => {
   if (target === dropOverlay) intake.scrollIntoView({ block: "nearest" });
 });
 
-function loadExample(path, name) {
-  ui["demo-menu"].open = false;
-  ui["demo-menu"].querySelector("summary").focus();
-  return run(async () => {
-    showDataset(await api(path, { method: "POST", headers: { "X-Source-Name": encodeURIComponent(name) } }), name);
-  }, ui["import-error"]);
+function syncSections() {
+  ui.intro.hidden = Boolean(state) || activeSection !== "requests";
+  ui.workspace.hidden = !state || (activeSection !== "requests" && activeSection !== "materials");
+  ui["nav-materials"].disabled = !state;
+  for (const section of sections) {
+    ui[section + "-view"].hidden = activeSection !== section;
+    ui["nav-" + section].setAttribute("aria-pressed", String(activeSection === section));
+  }
 }
 
-ui.demo.addEventListener("click", () => loadExample("demo", "Пример · Один склад"));
-ui["warehouse-demo"].addEventListener("click", () => loadExample("demo-warehouses", "Пример · Три склада"));
-document.addEventListener("click", (event) => {
-  if (!ui["demo-menu"].contains(event.target)) ui["demo-menu"].open = false;
-});
-ui["demo-menu"].addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && ui["demo-menu"].open) {
-    ui["demo-menu"].open = false;
-    ui["demo-menu"].querySelector("summary").focus();
-  }
-});
+function showSection(section) {
+  activeSection = section;
+  syncSections();
+  if (section === "history") renderHistory();
+  ui["data-source"].scrollIntoView({ block: "start" });
+}
+
+for (const section of sections) {
+  ui["nav-" + section].addEventListener("click", () => {
+    if (section !== activeSection) confirmStockDraft(() => showSection(section));
+  });
+}
 
 let cancellationId = null;
 ui.cancel.addEventListener("click", () => {

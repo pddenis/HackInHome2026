@@ -142,6 +142,54 @@ type Session struct {
 	requests   []RequestView
 }
 
+type StockEdit struct {
+	Warehouse string `json:"warehouse"`
+	Code      string `json:"code"`
+	Quantity  *int64 `json:"quantity"`
+}
+
+func (s *Session) EditStock(edits []StockEdit) error {
+	if len(edits) == 0 {
+		return nil
+	}
+	warehouses := make(Warehouses, len(s.warehouses))
+	for name, stock := range s.warehouses {
+		warehouses[name] = maps.Clone(stock)
+	}
+	for _, edit := range edits {
+		stock, ok := warehouses[edit.Warehouse]
+		if !ok {
+			return fmt.Errorf("Склад %q не найден.", edit.Warehouse)
+		}
+		if !validLabel(edit.Code) {
+			return errors.New("Укажите непустой код материала без пробелов по краям.")
+		}
+		if edit.Quantity == nil {
+			delete(stock, edit.Code)
+		} else {
+			stock[edit.Code] = *edit.Quantity
+		}
+	}
+	data := input{Warehouses: warehouses}
+	if s.locations[0] == "" {
+		data = input{Stock: warehouses[""]}
+	}
+	warehouses, totals, err := validateStock(data)
+	if err != nil {
+		return err
+	}
+	s.warehouses, s.stock = warehouses, totals
+	for i := range s.requests {
+		request := &s.requests[i]
+		if request.Status != Cancelled {
+			request.Status = Waiting
+			request.Transfers = nil
+		}
+	}
+	s.allocate()
+	return nil
+}
+
 func Load(raw []byte) (*Session, error) {
 	data, err := parse(raw)
 	if err != nil {
@@ -410,13 +458,19 @@ func (s *Session) freeStock() availability {
 
 func (s *Session) allocate() []string {
 	free := s.freeStock()
-	reserved := []string{}
+	var accepted []*RequestView
 	for index := range s.requests {
 		request := &s.requests[index]
 		if request.Status != Waiting || !fits(request.Items, free.total) {
 			continue
 		}
-		request.Transfers = free.reserve(request.Request, s.locations)
+		subtract(free.total, request.Items)
+		accepted = append(accepted, request)
+	}
+
+	free.planTransfers(accepted, s.locations)
+	reserved := make([]string, 0, len(accepted))
+	for _, request := range accepted {
 		request.Status = Reserved
 		reserved = append(reserved, request.ID)
 	}
@@ -440,39 +494,54 @@ func subtract(free, items Quantities) {
 	}
 }
 
-// reserve draws from the destination first. The caller has already checked
-// that the complete request fits across all warehouses.
-func (free availability) reserve(request Request, locations []string) []Transfer {
-	var transfers []Transfer
-	local := free.warehouses[request.Warehouse]
-	for _, code := range sortedCodes(request.Items) {
-		needed := request.Items[code]
-		own := min(needed, local[code])
-		if own > 0 {
-			local[code] -= own
+// Use available stock at every destination before any warehouse acts as a
+// donor. With direct transfers of equal cost per unit, this is the minimum
+// amount that needs to move for the selected requests.
+func (free availability) planTransfers(accepted []*RequestView, locations []string) {
+	type shortfall struct {
+		request  *RequestView
+		material string
+		quantity int64
+	}
+
+	var shortfalls []shortfall
+	for _, request := range accepted {
+		local := free.warehouses[request.Warehouse]
+		for _, code := range sortedCodes(request.Items) {
+			needed := request.Items[code]
+			own := min(needed, local[code])
+			if own > 0 {
+				local[code] -= own
+			}
+			if needed > own {
+				shortfalls = append(shortfalls, shortfall{request, code, needed - own})
+			}
 		}
-		remaining := needed - own
-		for _, location := range locations {
-			if remaining == 0 {
-				break
-			}
-			if location == request.Warehouse {
-				continue
-			}
+	}
+
+	// Each shortage's destination has zero stock left for its material.
+	// Admission has already guaranteed enough supply for all shortfalls.
+	nextDonor := make(map[string]int)
+	for _, shortage := range shortfalls {
+		code := shortage.material
+		index := nextDonor[code]
+		for remaining := shortage.quantity; remaining > 0; {
+			location := locations[index]
 			stock := free.warehouses[location]
-			quantity := min(remaining, stock[code])
-			if quantity == 0 {
+			if stock[code] == 0 {
+				index++
 				continue
 			}
+			quantity := min(remaining, stock[code])
 			stock[code] -= quantity
 			remaining -= quantity
-			transfers = append(transfers, Transfer{
+			request := shortage.request
+			request.Transfers = append(request.Transfers, Transfer{
 				From: location, To: request.Warehouse, Material: code, Quantity: quantity,
 			})
 		}
-		free.total[code] -= needed
+		nextDonor[code] = index
 	}
-	return transfers
 }
 
 func (s *Session) Cancel(id string) (Cancellation, error) {

@@ -17,6 +17,11 @@ var warehouseDemo []byte
 
 const maxImportBytes = 8 << 20
 
+type sessionChange struct {
+	Stock  []reserve.StockEdit `json:"stock"`
+	Cancel string              `json:"cancel"`
+}
+
 func main() {
 	var session *reserve.Session
 	handler := js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -31,6 +36,7 @@ func main() {
 		case "demo", "demo-warehouses", "import", "restore":
 			source, file := action, args[1]
 			var cancelled []string
+			var changes []sessionChange
 			if action == "restore" {
 				record := args[1]
 				source, file = record.Get("source").String(), record.Get("file")
@@ -39,9 +45,24 @@ func main() {
 				for index := range cancelled {
 					cancelled[index] = ids.Index(index).String()
 				}
+				if err := json.Unmarshal([]byte(record.Get("changesJSON").String()), &changes); err != nil {
+					return reply(nil, err)
+				}
 			}
 			var next *reserve.Session
 			next, err = loadSession(source, file, cancelled)
+			if err == nil {
+				for _, change := range changes {
+					if change.Cancel != "" {
+						_, err = next.Cancel(change.Cancel)
+					} else {
+						err = next.EditStock(change.Stock)
+					}
+					if err != nil {
+						break
+					}
+				}
+			}
 			if err == nil {
 				session = next
 				data = session.Snapshot()
@@ -54,6 +75,17 @@ func main() {
 			change, err = session.Cancel(args[1].String())
 			if err == nil {
 				data = map[string]any{"state": session.Snapshot(), "change": change}
+			}
+		case "stock":
+			if session == nil {
+				return reply(nil, errors.New("Сначала загрузите набор."))
+			}
+			var edits []reserve.StockEdit
+			if err = json.Unmarshal([]byte(args[1].String()), &edits); err == nil {
+				err = session.EditStock(edits)
+			}
+			if err == nil {
+				data = session.Snapshot()
 			}
 		case "export":
 			if session == nil {
