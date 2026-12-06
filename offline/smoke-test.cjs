@@ -51,6 +51,7 @@ globalThis.document = {
     return elements.get(id);
   },
   createElement(tag) { return new Element(tag); },
+  createElementNS(namespace, tag) { return new Element(tag); },
   createTextNode(text) { return { textContent: text }; },
 };
 globalThis.matchMedia = () => ({ matches: false });
@@ -86,6 +87,86 @@ async function upload(name, content) {
 }
 function fixture(name) {
   return fs.readFileSync(path.join(__dirname, "..", name));
+}
+
+async function checkDelivery() {
+  function planRows() {
+    return get("delivery-rows").rows.map(row => row.children.map(cell => cell.textContent));
+  }
+  function selectTransfers() {
+    get("delivery-transfers").checked = true;
+    get("delivery-scenario").listeners.change();
+  }
+
+  get("nav-analytics").click();
+  // Y keeps the request at Б waiting, so its one unit of X is still needed locally.
+  await upload("local-first.json", JSON.stringify({
+    warehouses: { А: { X: 2, Y: 0 }, Б: { X: 3 } },
+    requests: [
+      { id: "R1", warehouse: "А", priority: 1, items: { X: 6 } },
+      { id: "R2", warehouse: "Б", priority: 2, items: { X: 1, Y: 1 } },
+    ],
+  }));
+  const original = vm.runInThisContext("JSON.stringify(state)");
+  assert.equal(get("analytics-units").textContent, "4,0");
+  assert.equal(get("analytics-positions").textContent, "1,5");
+  enter("analytics-warehouse", "А");
+  assert.deepEqual(planRows(), [["А", "X", "6", "2", "0", "4"]]);
+  selectTransfers();
+  assert.deepEqual(planRows(), [["А", "X", "6", "2", "2", "2"]]);
+  get("delivery-download").click();
+  const csv = await (await fetch(downloadURL)).text();
+  assert.match(csv, /"А";"X";6;2;2;2;"Б × 2"/);
+  assert.equal(vm.runInThisContext("JSON.stringify(state)"), original);
+
+  // Two waiting requests share the same free stock. Their individual deficits sum to 3.
+  await upload("shared-stock.json", JSON.stringify({
+    stock: { X: 3 },
+    requests: [
+      { id: "R1", priority: 1, items: { X: 4 } },
+      { id: "R2", priority: 2, items: { X: 5 } },
+    ],
+  }));
+  assert.equal(get("delivery-scenario").hidden, true);
+  assert.deepEqual(planRows(), [["Основной склад", "X", "9", "3", "0", "6"]]);
+  assert.equal(get("shortage-rows").children[0].children[1].textContent, "2");
+
+  // R20 takes the local stock first. R2 gets donor stock before R10, even
+  // though R10 shares a destination with the higher-priority R20.
+  await upload("shared-donor.json", JSON.stringify({
+    warehouses: { A: { X: 2 }, B: { Y: 0 }, D: { X: 4 } },
+    requests: [
+      { id: "R10", warehouse: "A", priority: 2, items: { X: 3, Y: 1 } },
+      { id: "R2", warehouse: "B", priority: 2, items: { X: 3, Y: 1 } },
+      { id: "R20", warehouse: "A", priority: 1, items: { X: 2, Y: 1 } },
+    ],
+  }));
+  selectTransfers();
+  assert.deepEqual(planRows().filter(row => row[1] === "X"), [
+    ["A", "X", "5", "2", "1", "2"],
+    ["B", "X", "3", "0", "3", "0"],
+  ]);
+  enter("analytics-warehouse", "D");
+  assert.equal(get("analytics-total").textContent, "0");
+  assert.equal(get("analytics-legend").children.length, 3);
+  assert.equal(get("analytics-units").textContent, "—");
+  assert.equal(get("delivery-download").disabled, true);
+
+  await upload("one-request.json", JSON.stringify({
+    stock: { A: 4, B: 1 },
+    requests: [{ id: "R1", priority: 1, items: { A: 4, B: 1 } }],
+  }));
+  assert.equal(get("analytics-units").textContent, "5,0");
+  assert.equal(get("analytics-positions").textContent, "2,0");
+  get("nav-requests").click();
+  get("cancel").click();
+  get("confirmation").returnValue = "cancel";
+  get("confirmation").listeners.close();
+  await settle();
+  get("nav-analytics").click();
+  assert.deepEqual(get("analytics-legend").children.map(row => row.children[1].textContent), ["0", "0", "1"]);
+  assert.equal(get("analytics-units").textContent, "—");
+  assert.equal(get("analytics-positions").textContent, "—");
 }
 
 (async () => {
@@ -129,6 +210,10 @@ function fixture(name) {
   get("nav-analytics").click();
   assert.equal(get("history-view").hidden, true);
   assert.equal(get("analytics-view").hidden, false);
+  assert.equal(get("analytics-total").textContent, "4");
+  assert.equal(get("analytics-units").textContent, "5,0");
+  assert.equal(get("analytics-positions").textContent, "2,3");
+  assert.deepEqual(get("analytics-legend").children.map(row => row.children[1].textContent), ["3", "1", "0"]);
   get("nav-requests").click();
 
   await upload("demo-warehouses.json", fixture("examples/demo-warehouses.json"));
@@ -165,6 +250,11 @@ function fixture(name) {
   const output = await (await fetch(downloadURL)).json();
   assert.equal(output.requests.length, 4);
   assert.equal(output.warehouses.SOUTH.ONT, 1);
+  get("nav-analytics").click();
+  assert.deepEqual(get("analytics-legend").children.map(row => row.children[1].textContent), ["3", "0", "1"]);
+  assert.equal(get("analytics-positions").textContent, "2,3");
+  assert.equal(get("delivery-empty").hidden, false);
+  get("nav-requests").click();
 
   const codes = (table) => get(table).rows.map(row => row.children[0].textContent);
   const materialCodes = [..."ABCDEFGHIJKLM"];
@@ -223,7 +313,25 @@ function fixture(name) {
   await settle();
   const editedOutput = await (await fetch(downloadURL)).json();
   assert.equal(Object.hasOwn(editedOutput.free_stock, "CORD"), false);
-  assert.deepEqual(editedOutput.requests.find(item => item.id === "R103").deficit, { CORD: 2 });
+  assert.deepEqual(editedOutput.requests.find(item => item.id === "R103").shortages, { CORD: 2 });
+
+  // Compare downloaded files directly with both official examples.
+  async function checkDownload(name) {
+    get("export").click();
+    await settle();
+    const got = await (await fetch(downloadURL)).json();
+    assert.deepEqual(got, JSON.parse(fixture("testdata/export/" + name + ".json")));
+    assert.deepEqual(rows(), ["R103", "R101", "R102", "R104"]);
+  }
+  await upload("demo.json", fixture("demo.json"));
+  await checkDownload("expected_before_cancel");
+  get("requests").rows[1].click();
+  get("cancel").click();
+  get("confirmation").returnValue = "cancel";
+  get("confirmation").listeners.close();
+  await settle();
+  await checkDownload("expected_after_cancel_R101");
+
   const optimizedFile = "07-warehouse-optimization.json";
   await upload(optimizedFile, fixture("testdata/import/valid/" + optimizedFile));
   get("requests").rows[0].click();
@@ -231,5 +339,6 @@ function fixture(name) {
     [["BETA", "SITE", "A", "2"]]);
   get("requests").rows[1].click();
   assert.equal(get("transfer-plan").hidden, true);
-  console.log("Section navigation, imports, pagination, filters, transfers, cancellation and full export passed.");
+  await checkDelivery();
+  console.log("Section navigation, imports, pagination, filters, transfers, cancellation, analytics, CSV and full export passed.");
 })().catch(err => { console.error(err); process.exitCode = 1; });

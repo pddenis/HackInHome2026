@@ -51,6 +51,7 @@ const queuePages = createPagination("queue-pages", 9, renderQueue);
 const detailPages = createPagination("detail-pages", 10, renderDetail);
 const stockPages = createPagination("stock-pages", 12, renderStock);
 const editorPages = createPagination("editor-pages", 10, renderStockEditor);
+const analytics = createAnalytics();
 
 function createPagination(id, pageSize, renderPage) {
   const navigation = byId(id);
@@ -291,6 +292,7 @@ function showDataset(loaded, name) {
     : "Выберите JSON с заявками и остатками. Резервы рассчитаются автоматически.";
   setOptions(ui["filter-warehouse"], "Все склады", locations);
   setOptions(ui["stock-location"], "Все склады", locations);
+  analytics.reset(locations);
   ui["edit-warehouse"].replaceChildren(...locations.map((location) => new Option(location, location)));
   ui["edit-warehouse"].value = locations[0] ?? "";
   ui["edit-warehouse-label"].hidden = locations.length === 0;
@@ -783,6 +785,7 @@ function syncSections() {
     ui[section + "-view"].hidden = activeSection !== section;
     ui["nav-" + section].setAttribute("aria-pressed", String(activeSection === section));
   }
+  if (activeSection === "analytics") analytics.render();
 }
 
 function showSection(section) {

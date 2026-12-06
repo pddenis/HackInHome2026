@@ -113,7 +113,7 @@ type Snapshot struct {
 type ExportRequest struct {
 	ID        string     `json:"id"`
 	Status    Status     `json:"status"`
-	Deficit   Quantities `json:"deficit"`
+	Deficit   Quantities `json:"shortages"`
 	Warehouse string     `json:"warehouse,omitempty"`
 	Transfers []Transfer `json:"transfers,omitempty"`
 }
@@ -407,10 +407,14 @@ func compareRequests(a, b Request) int {
 	if a.Priority != b.Priority {
 		return a.Priority - b.Priority
 	}
+	return compareRequestIDs(a.ID, b.ID)
+}
+
+func compareRequestIDs(a, b string) int {
 	// IDs with the same prefix compare by their trailing number. Textual
 	// comparison breaks ties between spellings such as R02 and R2.
-	aPrefix, aNumber := splitNumber(a.ID)
-	bPrefix, bNumber := splitNumber(b.ID)
+	aPrefix, aNumber := splitNumber(a)
+	bPrefix, bNumber := splitNumber(b)
 	if order := strings.Compare(aPrefix, bPrefix); order != 0 {
 		return order
 	}
@@ -420,7 +424,7 @@ func compareRequests(a, b Request) int {
 	if order := strings.Compare(aNumber, bNumber); order != 0 {
 		return order
 	}
-	return strings.Compare(a.ID, b.ID)
+	return strings.Compare(a, b)
 }
 
 func splitNumber(id string) (string, string) {
@@ -597,6 +601,10 @@ func (s *Session) Export() Export {
 			Warehouse: request.Warehouse, Transfers: request.Transfers,
 		})
 	}
+	// Sort the export copy only. Keep the live queue in priority order.
+	slices.SortFunc(requests, func(a, b ExportRequest) int {
+		return compareRequestIDs(a.ID, b.ID)
+	})
 	result := Export{FreeStock: snapshot.FreeStock, Requests: requests}
 	if len(snapshot.Warehouses) > 0 {
 		result.Warehouses = make(Warehouses, len(snapshot.Warehouses))

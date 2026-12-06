@@ -34,16 +34,7 @@ func TestDemoWorkflow(t *testing.T) {
 	}
 	call(http.MethodPost, "/api/import", data, http.StatusOK)
 	before := call(http.MethodGet, "/api/export", nil, http.StatusOK)
-	wantBefore := reserve.Export{
-		FreeStock: reserve.Quantities{"CORD": 2, "ONT": 2, "ADAPTER": 1},
-		Requests: []reserve.ExportRequest{
-			{ID: "R103", Status: reserve.Reserved, Deficit: reserve.Quantities{}},
-			{ID: "R101", Status: reserve.Reserved, Deficit: reserve.Quantities{}},
-			{ID: "R102", Status: reserve.Waiting, Deficit: reserve.Quantities{"CORD": 2, "ONT": 2}},
-			{ID: "R104", Status: reserve.Reserved, Deficit: reserve.Quantities{}},
-		},
-	}
-	checkExport(t, before, wantBefore)
+	checkExport(t, before, "testdata/export/expected_before_cancel.json")
 
 	failed := call(http.MethodPost, "/api/import", []byte(`{"stock":{"CORD":-1},"requests":[]}`), http.StatusBadRequest)
 	var problem struct {
@@ -74,15 +65,7 @@ func TestDemoWorkflow(t *testing.T) {
 	}
 	call(http.MethodPost, "/api/cancel", []byte(`{"id":"R101"}`), http.StatusConflict)
 	after := call(http.MethodGet, "/api/export", nil, http.StatusOK)
-	checkExport(t, after, reserve.Export{
-		FreeStock: reserve.Quantities{"CORD": 0, "ONT": 1, "ADAPTER": 0},
-		Requests: []reserve.ExportRequest{
-			{ID: "R103", Status: reserve.Reserved, Deficit: reserve.Quantities{}},
-			{ID: "R101", Status: reserve.Cancelled, Deficit: reserve.Quantities{}},
-			{ID: "R102", Status: reserve.Reserved, Deficit: reserve.Quantities{}},
-			{ID: "R104", Status: reserve.Reserved, Deficit: reserve.Quantities{}},
-		},
-	})
+	checkExport(t, after, "testdata/export/expected_after_cancel_R101.json")
 
 	call(http.MethodPost, "/api/demo", nil, http.StatusOK)
 	again := call(http.MethodGet, "/api/export", nil, http.StatusOK)
@@ -91,12 +74,20 @@ func TestDemoWorkflow(t *testing.T) {
 	}
 }
 
-func checkExport(t *testing.T, response *httptest.ResponseRecorder, want reserve.Export) {
+func checkExport(t *testing.T, response *httptest.ResponseRecorder, fixture string) {
 	t.Helper()
 	if response.Header().Get("Content-Disposition") != `attachment; filename="reserve-result.json"` {
 		t.Fatal("missing export download header")
 	}
-	var got reserve.Export
+	raw, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Decode the whole JSON to keep field names, extra fields and array order.
+	var got, want any
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
 	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
@@ -166,16 +157,16 @@ func TestWarehouseDemoWorkflow(t *testing.T) {
 
 	call(http.MethodPost, "/api/demo-warehouses", "")
 	before := readExport()
-	if before.Requests[0].Status != reserve.Reserved || len(before.Requests[0].Transfers) != 0 {
-		t.Fatalf("R103 should use only its own stock: %+v", before.Requests[0])
+	if before.Requests[2].Status != reserve.Reserved || len(before.Requests[2].Transfers) != 0 {
+		t.Fatalf("R103 should use only its own stock: %+v", before.Requests[2])
 	}
 	wantR101 := []reserve.Transfer{transfer("NORTH", "MAIN", "CORD", 2), transfer("NORTH", "MAIN", "ONT", 3)}
-	if !reflect.DeepEqual(before.Requests[1].Transfers, wantR101) {
-		t.Fatalf("initial R101 transfers = %+v", before.Requests[1].Transfers)
+	if !reflect.DeepEqual(before.Requests[0].Transfers, wantR101) {
+		t.Fatalf("initial R101 transfers = %+v", before.Requests[0].Transfers)
 	}
-	if before.Requests[2].Status != reserve.Waiting ||
-		!reflect.DeepEqual(before.Requests[2].Deficit, reserve.Quantities{"CORD": 2, "ONT": 2}) {
-		t.Fatalf("initial R102 = %+v", before.Requests[2])
+	if before.Requests[1].Status != reserve.Waiting ||
+		!reflect.DeepEqual(before.Requests[1].Deficit, reserve.Quantities{"CORD": 2, "ONT": 2}) {
+		t.Fatalf("initial R102 = %+v", before.Requests[1])
 	}
 	wantR104 := []reserve.Transfer{transfer("MAIN", "SOUTH", "ADAPTER", 1)}
 	if !reflect.DeepEqual(before.Requests[3].Transfers, wantR104) {
@@ -184,16 +175,16 @@ func TestWarehouseDemoWorkflow(t *testing.T) {
 
 	call(http.MethodPost, "/api/cancel", `{"id":"R101"}`)
 	after := readExport()
-	if after.Requests[1].Status != reserve.Cancelled || len(after.Requests[1].Transfers) != 0 {
-		t.Fatalf("cancelled R101 = %+v", after.Requests[1])
+	if after.Requests[0].Status != reserve.Cancelled || len(after.Requests[0].Transfers) != 0 {
+		t.Fatalf("cancelled R101 = %+v", after.Requests[0])
 	}
 	wantR102 := []reserve.Transfer{
 		transfer("NORTH", "MAIN", "ADAPTER", 1),
 		transfer("NORTH", "MAIN", "CORD", 3), transfer("SOUTH", "MAIN", "CORD", 1),
 		transfer("NORTH", "MAIN", "ONT", 3), transfer("SOUTH", "MAIN", "ONT", 1),
 	}
-	if after.Requests[2].Status != reserve.Reserved || !reflect.DeepEqual(after.Requests[2].Transfers, wantR102) {
-		t.Fatalf("reallocated R102 = %+v", after.Requests[2])
+	if after.Requests[1].Status != reserve.Reserved || !reflect.DeepEqual(after.Requests[1].Transfers, wantR102) {
+		t.Fatalf("reallocated R102 = %+v", after.Requests[1])
 	}
 	if !reflect.DeepEqual(before.Requests[3], after.Requests[3]) {
 		t.Fatalf("R104 changed: before %+v, after %+v", before.Requests[3], after.Requests[3])

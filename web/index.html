@@ -6,6 +6,7 @@
   <meta name="description" content="Распределение материалов между монтажными заявками">
   <title>Резерв материалов</title>
   <link rel="stylesheet" href="/styles.css">
+  <script src="/analytics.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -254,8 +255,109 @@
       </section>
       </div>
     </div>
-    <section id="analytics-view" class="card" aria-labelledby="analytics-title" hidden>
-      <header class="card-head"><h2 id="analytics-title">Аналитика</h2></header>
+    <section id="analytics-view" aria-labelledby="analytics-title" hidden>
+      <header class="analytics-head">
+        <h1 id="analytics-title">Аналитика</h1>
+        <div id="analytics-filter" class="panel-filters" hidden>
+          <label for="analytics-warehouse">Склад назначения</label>
+          <select id="analytics-warehouse"><option value="">Все склады</option></select>
+        </div>
+      </header>
+      <p id="analytics-empty" class="card analysis-empty">Загрузите JSON, чтобы увидеть статусы заявок и план закупки.</p>
+      <div id="analytics-content" hidden>
+        <div class="analysis-overview">
+          <section class="card status-card" aria-labelledby="status-title">
+            <header class="status-heading">
+              <h2 id="status-title">Статусы заявок</h2>
+              <span id="analytics-tooltip" class="ring-tooltip" aria-hidden="true" hidden></span>
+            </header>
+            <div id="status-chart" class="status-chart">
+              <div class="status-ring">
+                <svg viewBox="0 0 112 112" aria-hidden="true" focusable="false">
+                  <circle class="ring-track" cx="56" cy="56" r="44"/>
+                  <g id="analytics-segments"></g>
+                </svg>
+                <div class="ring-total"><strong id="analytics-total"></strong><span>Всего заявок</span></div>
+              </div>
+              <ul id="analytics-legend" class="status-legend" aria-label="Количество и доля по статусам"></ul>
+            </div>
+          </section>
+          <section class="card composition-card" aria-labelledby="composition-title">
+            <h2 id="composition-title">Состав заявки</h2>
+            <dl class="composition-metrics">
+              <div><dt>В среднем единиц на заявку</dt><dd id="analytics-units"></dd></div>
+              <div><dt>В среднем позиций на заявку</dt><dd id="analytics-positions"></dd></div>
+            </dl>
+            <p id="composition-scope"></p>
+          </section>
+        </div>
+
+        <section class="card delivery-card" aria-labelledby="delivery-title">
+          <header class="delivery-head">
+            <div>
+              <h2 id="delivery-title">Следующая поставка</h2>
+              <p>Прогноз по текущим ожидающим заявкам.</p>
+            </div>
+            <button id="delivery-download" type="button" class="button secondary">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 2.75a1.25 1.25 0 0 1 1.25 1.25v7.9l2.4-2.4a1.2 1.2 0 0 1 1.7 1.7l-4.5 4.5a1.2 1.2 0 0 1-1.7 0l-4.5-4.5a1.2 1.2 0 1 1 1.7-1.7l2.4 2.4V4A1.25 1.25 0 0 1 12 2.75zM3.75 15A1.25 1.25 0 0 1 5 16.25V19h14v-2.75a1.25 1.25 0 0 1 2.5 0v3.5a1.75 1.75 0 0 1-1.75 1.75H4.25a1.75 1.75 0 0 1-1.75-1.75v-3.5A1.25 1.25 0 0 1 3.75 15z"/>
+              </svg>
+              Скачать план закупки CSV
+            </button>
+          </header>
+          <div class="delivery-controls">
+            <fieldset id="delivery-scenario" class="delivery-scenario" aria-label="Сценарий поставки" hidden>
+              <label><input id="delivery-direct" type="radio" name="delivery" value="direct" checked>Прямая поставка</label>
+              <label><input id="delivery-transfers" type="radio" name="delivery" value="transfers">С учётом перемещений</label>
+            </fieldset>
+            <p class="order-total" role="status">К заказу <strong id="delivery-total"></strong> ед.</p>
+          </div>
+          <p id="delivery-note" hidden>После покрытия местных потребностей излишки всей сети распределяются в порядке очереди.</p>
+          <p id="delivery-empty" class="analysis-empty" hidden>Ожидающих заявок нет. Закупка не требуется.</p>
+          <table id="delivery-table" aria-labelledby="delivery-title">
+            <thead><tr id="delivery-columns"></tr></thead>
+            <tbody id="delivery-rows"></tbody>
+          </table>
+          <nav id="delivery-pages" class="pagination" aria-label="Страницы плана закупки" hidden>
+            <button id="delivery-pages-prev" class="button secondary page-button" type="button" aria-label="Назад" aria-controls="delivery-rows">‹</button>
+            <div id="delivery-pages-numbers" class="pagination-numbers"></div>
+            <span id="delivery-pages-status" class="pagination-status" role="status"></span>
+            <button id="delivery-pages-next" class="button secondary page-button" type="button" aria-label="Далее" aria-controls="delivery-rows">›</button>
+          </nav>
+        </section>
+
+        <div class="analysis-breakdown">
+          <section class="card" aria-labelledby="priority-title">
+            <header class="card-head"><h2 id="priority-title">Заявки по приоритетам</h2></header>
+            <p id="priority-empty" class="analysis-empty" hidden>Нет заявок.</p>
+            <ul id="analytics-priorities" class="analysis-list"></ul>
+          </section>
+          <section class="card" aria-labelledby="shortage-title">
+            <header class="card-head"><div><h2 id="shortage-title">Дефицит материалов</h2>
+              <p>По числу ожидающих заявок с нехваткой</p></div></header>
+            <p id="shortage-empty" class="analysis-empty" hidden>Дефицита нет.</p>
+            <ol id="shortage-rows" class="analysis-list"></ol>
+            <nav id="shortage-pages" class="pagination" aria-label="Страницы дефицита материалов" hidden>
+              <button id="shortage-pages-prev" class="button secondary page-button" type="button" aria-label="Назад" aria-controls="shortage-rows">‹</button>
+              <div id="shortage-pages-numbers" class="pagination-numbers"></div>
+              <span id="shortage-pages-status" class="pagination-status" role="status"></span>
+              <button id="shortage-pages-next" class="button secondary page-button" type="button" aria-label="Далее" aria-controls="shortage-rows">›</button>
+            </nav>
+          </section>
+          <section id="route-panel" class="card" aria-labelledby="routes-title">
+            <header class="card-head"><div><h2 id="routes-title">Текущий план перемещений</h2>
+              <p>Для действующих резервов</p></div></header>
+            <p id="route-empty" class="analysis-empty" hidden>Запланированных перемещений нет.</p>
+            <ul id="route-rows" class="analysis-list"></ul>
+            <nav id="route-pages" class="pagination" aria-label="Страницы текущих перемещений" hidden>
+              <button id="route-pages-prev" class="button secondary page-button" type="button" aria-label="Назад" aria-controls="route-rows">‹</button>
+              <div id="route-pages-numbers" class="pagination-numbers"></div>
+              <span id="route-pages-status" class="pagination-status" role="status"></span>
+              <button id="route-pages-next" class="button secondary page-button" type="button" aria-label="Далее" aria-controls="route-rows">›</button>
+            </nav>
+          </section>
+        </div>
+      </div>
     </section>
     <section id="history-view" class="card" aria-labelledby="history-title" hidden>
       <header class="card-head"><h2 id="history-title">История загрузок</h2></header>
